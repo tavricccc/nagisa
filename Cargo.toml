@@ -1,0 +1,53 @@
+[package]
+name = "t3-island"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "T3 Code 動態島：在螢幕頂端顯示正在工作的 AI 夥伴"
+default-run = "t3-island"
+
+[lib]
+name = "t3_island"
+path = "src/lib.rs"
+
+[[bin]]
+name = "t3-island"
+path = "src/main.rs"
+
+# 開發用：不開視窗，直接把畫面算成 PNG。
+[[bin]]
+name = "island-shot"
+path = "src/bin/island-shot.rs"
+
+[dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["glow", "default_fonts"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+memmap2 = "0.9"
+raw-window-handle = "0.6"
+image = { version = "0.25", default-features = false, features = ["png", "webp"] }
+tray-icon = { version = "0.21", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell",
+  "Win32_System_Threading", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_Security",
+  "Win32_Media_Audio", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse",
+] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

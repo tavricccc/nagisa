@@ -1,0 +1,191 @@
+use super::*;
+
+struct Lab {
+    db: Connection,
+    feed: Feed,
+    path: PathBuf,
+}
+
+impl Drop for Lab {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+impl Lab {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("t3-island-{}-{name}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE projection_projects(project_id TEXT PRIMARY KEY, title TEXT);
+             CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT PRIMARY KEY, project_id TEXT, title TEXT, default_provider TEXT, created_at TEXT, deleted_at TEXT, payload_json TEXT);
+             CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY, thread_id TEXT, ordinal INTEGER, provider TEXT, status TEXT, requested_at TEXT, payload_json TEXT);
+             CREATE TABLE orchestration_v2_projection_subagents(subagent_id TEXT PRIMARY KEY, thread_id TEXT, child_thread_id TEXT, provider TEXT, status TEXT, started_at TEXT, payload_json TEXT);
+             CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id TEXT PRIMARY KEY, thread_id TEXT, node_id TEXT, kind TEXT, status TEXT, created_at TEXT);
+             CREATE TABLE orchestration_v2_projection_turn_items(turn_item_id TEXT PRIMARY KEY, thread_id TEXT, run_id TEXT, node_id TEXT, ordinal INTEGER, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT);
+             CREATE TABLE orchestration_v2_projection_plans(plan_id TEXT PRIMARY KEY, run_id TEXT, kind TEXT, payload_json TEXT);
+             CREATE TABLE orchestration_v2_projection_messages(message_id TEXT PRIMARY KEY, thread_id TEXT, run_id TEXT, role TEXT, created_at TEXT, payload_json TEXT);
+             CREATE TABLE orchestration_v2_projection_context_transfers(context_transfer_id TEXT PRIMARY KEY, source_thread_id TEXT, target_thread_id TEXT, type TEXT, payload_json TEXT);
+             INSERT INTO projection_projects VALUES('p','island');",
+        )
+        .unwrap();
+        let feed = Feed::open(&path).unwrap();
+        Self { db, feed, path }
+    }
+
+    fn thread(&self, id: &str, model: &str, parent: Option<&str>) {
+        let lineage = parent.map_or("null".into(), |p| format!("{{\"parentThreadId\":\"{p}\",\"relationshipToParent\":\"subagent\"}}"));
+        let payload = format!("{{\"modelSelection\":{{\"model\":\"{model}\"}},\"lineage\":{lineage}}}");
+        self.db.execute("INSERT INTO orchestration_v2_projection_threads VALUES(?1,'p',?2,'codex',?3,NULL,?4)", params![id, format!("{id} 的任務"), now(), payload]).unwrap();
+    }
+
+    fn run(&self, id: &str, thread: &str, status: &str) {
+        let n: i64 = self.db.query_row("SELECT COUNT(*) FROM orchestration_v2_projection_runs", [], |r| r.get(0)).unwrap();
+        self.db.execute("INSERT INTO orchestration_v2_projection_runs VALUES(?1,?2,?3,'codex',?4,?5,'{}')", params![id, thread, n, status, now()]).unwrap();
+    }
+
+    fn end(&self, run: &str, status: &str) {
+        self.db.execute("UPDATE orchestration_v2_projection_runs SET status=?2 WHERE run_id=?1", [run, status]).unwrap();
+    }
+
+    fn helper(&self, parent: &str, child: &str, status: &str) {
+        self.db
+            .execute("INSERT OR REPLACE INTO orchestration_v2_projection_subagents VALUES(?1,?2,?3,'claudeAgent',?4,?5,'{\"title\":\"查資料\"}')", params![format!("s-{child}"), parent, child, status, now()])
+            .unwrap();
+    }
+
+    fn message(&self, id: &str, thread: &str, run: &str, role: &str, payload: &str) {
+        self.db.execute("INSERT INTO orchestration_v2_projection_messages VALUES(?1,?2,?3,?4,?5,?6)", params![id, thread, run, role, now(), payload]).unwrap();
+    }
+
+    fn item(&self, id: &str, thread: &str, run: &str, kind: &str, status: &str, payload: &str) {
+        let n: i64 = self.db.query_row("SELECT COUNT(*) FROM orchestration_v2_projection_turn_items", [], |r| r.get(0)).unwrap();
+        self.db
+            .execute("INSERT INTO orchestration_v2_projection_turn_items VALUES(?1,?2,?3,?1,?4,?5,?6,?7,?8)", params![id, thread, run, n, kind, status, now(), payload])
+            .unwrap();
+    }
+
+    fn poll(&mut self) -> (Vec<Agent>, Vec<Event>) {
+        let (mut agents, mut events) = (vec![], vec![]);
+        for u in self.feed.poll().unwrap() {
+            match u {
+                Update::State(s) => agents = s.agents,
+                Update::Event(e) => events.push(e),
+            }
+        }
+        (agents, events)
+    }
+}
+
+#[test]
+fn work_then_finish_reports_the_last_words() {
+    let mut lab = Lab::new("finish");
+    lab.thread("a", "gpt-6.3-astra", None);
+    lab.run("old", "a", "completed");
+    lab.run("r1", "a", "running");
+    lab.item("i1", "a", "r1", "command_execution", "running", r#"{"input":"cd /x && RUST_LOG=1 cargo build"}"#);
+    let (agents, events) = lab.poll();
+    assert_eq!(agents[0].doing, "執行 cargo");
+    assert_eq!(agents[0].mood, Mood::Run);
+    assert!(events.is_empty(), "啟動時不補報舊事件");
+    lab.message("m", "a", "r1", "assistant", r###"{"text":"## 好了\n**全部**測試通過，見 [報告](http://x)"}"###);
+    lab.end("r1", "completed");
+    let (agents, events) = lab.poll();
+    assert!(agents.is_empty());
+    assert!(matches!(&events[..], [Event::Finished { text, failed: false, .. }] if text == "好了　全部測試通過，見 報告"), "{events:?}");
+    assert!(lab.poll().1.is_empty());
+}
+
+#[test]
+fn stopped_by_user_is_silent_and_failure_is_not() {
+    let mut lab = Lab::new("stop");
+    lab.thread("a", "x", None);
+    lab.thread("b", "x", None);
+    lab.run("ra", "a", "running");
+    lab.run("rb", "b", "running");
+    lab.poll();
+    lab.end("ra", "interrupted");
+    lab.end("rb", "failed");
+    let events = lab.poll().1;
+    assert!(matches!(&events[..], [Event::Finished { failed: true, who, .. }] if who.id == "b"), "{events:?}");
+}
+
+#[test]
+fn a_run_shorter_than_one_poll_still_counts() {
+    let mut lab = Lab::new("quick");
+    lab.thread("a", "x", None);
+    lab.poll();
+    lab.run("r", "a", "completed");
+    assert_eq!(lab.poll().1.len(), 1);
+}
+
+#[test]
+fn helpers_spawn_talk_and_report_back() {
+    let mut lab = Lab::new("team");
+    lab.thread("lead", "gemini-4-neon", None);
+    lab.run("r1", "lead", "running");
+    lab.poll();
+    lab.thread("kid", "claude-opus-5-6", Some("lead"));
+    lab.helper("lead", "kid", "running");
+    lab.run("r2", "kid", "running");
+    let (agents, events) = lab.poll();
+    assert_eq!(agents.iter().map(|a| a.who.id.as_str()).collect::<Vec<_>>(), ["lead", "kid"]);
+    assert!(matches!(&events[..], [Event::Talk { kind: TalkKind::Spawn, from, to, .. }] if from.id == "lead" && to.id == "kid"), "{events:?}");
+
+    lab.message("m1", "lead", "r1", "user", r#"{"senderThreadId":"kid","text":"做到一半了"}"#);
+    let events = lab.poll().1;
+    assert!(matches!(&events[..], [Event::Talk { kind: TalkKind::Message, text, .. }] if text == "做到一半了"), "{events:?}");
+
+    // 主導者先停下來等：不能誤報完成。
+    lab.end("r1", "completed");
+    let (agents, events) = lab.poll();
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(agents.iter().find(|a| a.who.id == "lead").unwrap().status, Status::Waiting);
+
+    lab.message("m2", "kid", "r2", "assistant", r#"{"text":"交件"}"#);
+    lab.end("r2", "completed");
+    lab.helper("lead", "kid", "completed");
+    let events = lab.poll().1;
+    assert!(events.iter().any(|e| matches!(e, Event::Talk { kind: TalkKind::Report, text, .. } if text == "交件")), "{events:?}");
+}
+
+#[test]
+fn native_helper_without_its_own_run_is_shown() {
+    let mut lab = Lab::new("native");
+    lab.thread("lead", "claude-opus-5-6", None);
+    lab.run("r1", "lead", "running");
+    lab.poll();
+    lab.helper("lead", "kid", "running");
+    let (agents, events) = lab.poll();
+    assert_eq!((agents.len(), agents[1].who.title.as_str(), agents[1].who.model.as_str()), (2, "查資料", "claude-opus-5-6"));
+    assert!(matches!(&events[..], [Event::Talk { kind: TalkKind::Spawn, .. }]));
+    lab.helper("lead", "kid", "completed");
+    assert!(matches!(&lab.poll().1[..], [Event::Talk { kind: TalkKind::Report, .. }]));
+}
+
+#[test]
+fn pending_question_marks_the_agent_even_after_its_run_ended() {
+    let mut lab = Lab::new("ask");
+    lab.thread("a", "gpt", None);
+    lab.item("q", "a", "r", "user_input_request", "running", r#"{"questions":[{"question":"要哪個？","options":[{"label":"甲"},{"label":"乙"}]},{"question":"再一題"}]}"#);
+    lab.db.execute("INSERT INTO orchestration_v2_projection_runtime_requests VALUES('x','a','q','user_input','pending',?1)", [now()]).unwrap();
+    let (agents, _) = lab.poll();
+    assert_eq!(agents[0].status, Status::Asking);
+    assert_eq!(agents[0].question, Some(Question { text: "要哪個？（還有 1 題）".into(), options: vec!["甲".into(), "乙".into()] }));
+    lab.db.execute("UPDATE orchestration_v2_projection_runtime_requests SET status='resolved'", []).unwrap();
+    assert!(lab.poll().0.is_empty());
+}
+
+#[test]
+fn tool_names_become_plain_words() {
+    assert_eq!(tool("Read", r#"{"file_path":"C:\\a\\main.rs","limit"#), (Mood::Read, "讀 main.rs".into()));
+    assert_eq!(tool("mcp__t3-code__delegate_task", "{}").0, Mood::Delegate);
+    assert_eq!(tool("t3-code.t3_thread_send", "{}").1, "傳訊息給隊友");
+    assert_eq!(command("cd ~/.t3; python - <<'E'\nx"), "執行 python");
+    assert_eq!(command("\"C:/Program Files/x/app.exe\" --a"), "執行 app");
+}

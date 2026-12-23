@@ -1,0 +1,222 @@
+//! Windows 視窗細節：置頂、不搶焦點、滑鼠穿透、全螢幕偵測、開機啟動、提示音。
+use std::ffi::OsStr;
+use std::os::windows::ffi::OsStrExt;
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+use windows_sys::Win32::System::Registry::*;
+use windows_sys::Win32::System::Threading::*;
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
+    s.as_ref().encode_wide().chain([0]).collect()
+}
+
+pub fn process_alive(pid: u32) -> bool {
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0;
+        let ok = GetExitCodeProcess(handle, &mut code);
+        CloseHandle(handle);
+        ok != 0 && code == STILL_ACTIVE as u32
+    }
+}
+
+/// 已有一份在執行時回傳 false。互斥體隨程序結束自動釋放。
+pub fn single_instance() -> bool {
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 0, wide("Local\\t3-island").as_ptr());
+        !handle.is_null() && GetLastError() != ERROR_ALREADY_EXISTS
+    }
+}
+
+pub fn alert(text: &str) {
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("T3 Code 動態島").as_ptr(), MB_ICONERROR) };
+}
+
+/// 在 T3 Code 打開指定對話。
+pub fn open_thread(thread: &str) {
+    let Some(env) = crate::feed::environment_id() else { return };
+    let url = thread_link(&env, thread);
+    unsafe {
+        ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide(url).as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
+    }
+}
+
+fn thread_link(env: &str, thread: &str) -> String {
+    let encode = |s: &str| -> String {
+        s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+    };
+    format!("t3code://threads/{}/{}", encode(env), encode(thread))
+}
+
+pub fn cursor() -> (i32, i32) {
+    let mut p = POINT { x: 0, y: 0 };
+    unsafe { GetCursorPos(&mut p) };
+    (p.x, p.y)
+}
+
+pub struct Window(HWND);
+
+impl Window {
+    pub fn new(handle: isize) -> Self {
+        Self(handle as HWND)
+    }
+
+    /// 不進工作列、不搶焦點；`through` 為真時滑鼠直接穿過去。
+    pub fn style(&self, through: bool) {
+        unsafe {
+            let now = GetWindowLongPtrW(self.0, GWL_EXSTYLE);
+            let mut want = (now | (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED) as isize) & !(WS_EX_APPWINDOW as isize);
+            if through {
+                want |= WS_EX_TRANSPARENT as isize;
+            } else {
+                want &= !(WS_EX_TRANSPARENT as isize);
+            }
+            if want != now {
+                SetWindowLongPtrW(self.0, GWL_EXSTYLE, want);
+            }
+            if now & WS_EX_LAYERED as isize == 0 {
+                SetLayeredWindowAttributes(self.0, 0, 255, LWA_ALPHA);
+            }
+        }
+    }
+
+    /// 貼齊主螢幕頂端置中，回傳視窗左上角（實體像素）。
+    pub fn place(&self, width: i32, height: i32) -> (i32, i32) {
+        unsafe {
+            let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+            let area = monitor_rect(monitor);
+            let (x, y) = ((area.left + area.right - width) / 2, area.top);
+            let mut r: RECT = std::mem::zeroed();
+            GetWindowRect(self.0, &mut r);
+            let topmost = GetWindowLongPtrW(self.0, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0;
+            if (r.left, r.top, r.right - r.left, r.bottom - r.top) != (x, y, width, height) || !topmost {
+                SetWindowPos(self.0, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
+            }
+            (x, y)
+        }
+    }
+
+    pub fn show(&self, on: bool) {
+        unsafe { ShowWindow(self.0, if on { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+    }
+
+    /// 主螢幕上有全螢幕程式（遊戲、影片）時該讓位。
+    pub fn covered_by_fullscreen(&self) -> bool {
+        unsafe {
+            let front = GetForegroundWindow();
+            if front.is_null() || front == self.0 || front == GetShellWindow() {
+                return false;
+            }
+            let mut name = [0u16; 64];
+            let n = GetClassNameW(front, name.as_mut_ptr(), 64).max(0) as usize;
+            if matches!(String::from_utf16_lossy(&name[..n]).as_str(), "WorkerW" | "Progman" | "Shell_TrayWnd" | "XamlExplorerHostIslandWindow") {
+                return false;
+            }
+            let mut r: RECT = std::mem::zeroed();
+            GetWindowRect(front, &mut r);
+            let primary = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+            let area = monitor_rect(primary);
+            let framed = GetWindowLongPtrW(front, GWL_STYLE) & WS_CAPTION as isize == WS_CAPTION as isize;
+            !framed && r.left <= area.left && r.top <= area.top && r.right >= area.right && r.bottom >= area.bottom
+        }
+    }
+}
+
+unsafe fn monitor_rect(monitor: HMONITOR) -> RECT {
+    let mut info: MONITORINFO = std::mem::zeroed();
+    info.cbSize = size_of::<MONITORINFO>() as u32;
+    GetMonitorInfoW(monitor, &mut info);
+    info.rcMonitor
+}
+
+const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const RUN_NAME: &str = "T3Island";
+
+pub fn autostart() -> bool {
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(RUN_KEY).as_ptr(), wide(RUN_NAME).as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) == 0 }
+}
+
+pub fn set_autostart(on: bool) {
+    unsafe {
+        if on {
+            let Ok(exe) = std::env::current_exe() else { return };
+            let value = wide(format!("\"{}\"", exe.display()));
+            RegSetKeyValueW(HKEY_CURRENT_USER, wide(RUN_KEY).as_ptr(), wide(RUN_NAME).as_ptr(), REG_SZ, value.as_ptr().cast(), value.len() as u32 * 2);
+        } else {
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN_KEY).as_ptr(), wide(RUN_NAME).as_ptr());
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Chime {
+    Done,
+    Ask,
+    Fail,
+}
+
+/// 即時合成的短鈴聲（不附音檔）。
+pub fn play(chime: Chime) {
+    static SOUNDS: std::sync::OnceLock<[Vec<u8>; 3]> = std::sync::OnceLock::new();
+    let sounds = SOUNDS.get_or_init(|| [bells(&[784.0, 988.0, 1319.0]), bells(&[880.0, 1175.0]), bells(&[523.0, 415.0])]);
+    // SAFETY: 音訊資料存活到程序結束，非同步播放期間有效。
+    unsafe { PlaySoundW(sounds[chime as usize].as_ptr().cast(), std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
+}
+
+fn bells(notes: &[f32]) -> Vec<u8> {
+    const RATE: u32 = 44_100;
+    let len = (RATE as f32 * (0.11 * notes.len() as f32 + 0.6)) as usize;
+    let mut out = b"RIFF".to_vec();
+    out.extend((36 + len as u32 * 2).to_le_bytes());
+    out.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    out.extend(RATE.to_le_bytes());
+    out.extend((RATE * 2).to_le_bytes());
+    out.extend(b"\x02\0\x10\0data");
+    out.extend((len as u32 * 2).to_le_bytes());
+    for i in 0..len {
+        let t = i as f32 / RATE as f32;
+        let v: f32 = notes
+            .iter()
+            .enumerate()
+            .map(|(k, hz)| {
+                let t = t - 0.11 * k as f32;
+                if t < 0.0 {
+                    return 0.0;
+                }
+                let w = t * hz * std::f32::consts::TAU;
+                (w.sin() + 0.35 * (w * 2.0).sin() * (-t * 6.0).exp()) * (-t * 7.0).exp() * (t * 400.0).min(1.0)
+            })
+            .sum();
+        out.extend((((v * 0.13).clamp(-1.0, 1.0) * i16::MAX as f32) as i16).to_le_bytes());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_escape_the_whole_thread_id() {
+        assert_eq!(thread_link("env-1", "thread:x%3Ay"), "t3code://threads/env-1/thread%3Ax%253Ay");
+    }
+
+    #[test]
+    fn wave_header_matches_its_length() {
+        let w = bells(&[440.0]);
+        assert_eq!(u32::from_le_bytes(w[4..8].try_into().unwrap()) as usize + 8, w.len());
+        assert_eq!(u32::from_le_bytes(w[40..44].try_into().unwrap()) as usize + 44, w.len());
+    }
+
+    #[test]
+    fn dead_process_is_not_alive() {
+        assert!(process_alive(std::process::id()));
+        assert!(!process_alive(3));
+    }
+}
