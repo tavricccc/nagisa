@@ -30,6 +30,8 @@ fn shoot(scene: &demo::Scene) {
     let mut shots = scene.at.iter().peekable();
     for frame in 0..=(last * 60.0) as usize {
         let t = frame as f32 / 60.0;
+        // 先碰到膠囊讓它展開，再移到指定位置。
+        let at = at.map(|p| if t < 0.4 { Pos2::new(CANVAS.x / 2.0, 8.0) } else { p });
         island.step(t, 1.0 / 60.0, Pointer { at, ..Default::default() });
         let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, CANVAS)), time: Some(t as f64), ..Default::default() };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(PPP);

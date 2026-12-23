@@ -149,10 +149,9 @@ impl<'a> Card<'a> {
             } else {
                 cur.push(ch);
                 if self.text_w(&cur, size, w) > max_w && cur.chars().count() > 1 {
-                    cur.pop();
-                    used = total - 1;
-                    out.push(std::mem::take(&mut cur));
-                    cur.push(ch);
+                    let rest = cur.split_off(break_at(&cur));
+                    used = total - rest.chars().count();
+                    out.push(std::mem::replace(&mut cur, rest.trim_start().to_owned()));
                 }
             }
             if out.len() == max_lines {
@@ -165,7 +164,8 @@ impl<'a> Card<'a> {
         }
         if out.len() == max_lines && used < t.chars().count() {
             if let Some(last) = out.last_mut() {
-                *last = self.fit(last, size, w, max_w);
+                // 後面還有字：一定要看得出來被截短。
+                *last = self.fit(&format!("{}…", last.trim_end()), size, w, max_w);
             }
         }
         out
@@ -376,4 +376,30 @@ pub(crate) fn bell_swing(elapsed:f64)->f32 {
     if !(0.0..0.95).contains(&elapsed) {return 0.0;}
     let t=elapsed as f32/0.95;
     (t*TAU*2.0).sin()*0.48*(1.0-t).sqrt()
+}
+
+/// 超寬的一行該從哪裡斷（位元組索引）：英文單字不拆開，標點不放行首。
+fn break_at(line: &str) -> usize {
+    let word = |c: char| c.is_ascii_graphic();
+    let hangs = |c: char| "，。、；：！？）」』》…,.;:!?)".contains(c);
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
+    let last = chars.len() - 1;
+    (1..=last)
+        .rev()
+        .find(|&i| !(hangs(chars[i].1) || word(chars[i - 1].1) && word(chars[i].1)))
+        .map_or(chars[last].0, |i| chars[i].0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::break_at;
+
+    #[test]
+    fn lines_break_between_words_and_before_no_punctuation() {
+        let cut = |s: &str| s.split_at(break_at(s)).0.to_owned();
+        assert_eq!(cut("放在 docs/pri"), "放在 ");
+        assert_eq!(cut("都檢查過了。"), "都檢查過");
+        assert_eq!(cut("一二三四"), "一二三");
+        assert_eq!(cut("supercalifragi"), "supercalifrag", "整行一個字時只好拆開");
+    }
 }
