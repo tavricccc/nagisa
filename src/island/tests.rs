@@ -13,7 +13,8 @@ fn agent(id: &str, question: Option<&str>) -> Agent {
         doing: "執行 cargo".into(),
         since: 1,
         todos: vec![],
-        steps: vec![],
+        words: vec![],
+        action: None,
         question: question.map(|q| Question { text: q.into(), options: vec![] }),
     }
 }

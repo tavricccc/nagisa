@@ -1,4 +1,4 @@
-//! 展開的面板：每人一張卡。滑鼠停在誰身上，誰的卡就攤開，看得到待辦、最近步驟與跟誰說過話；
+//! 展開的面板：每人一張卡。滑鼠停在誰身上，誰的卡就攤開，看得到她在想什麼、說了什麼、待辦與跟誰說過話；
 //! 面板開著時，代理之間的對話直接在卡片之間飛。
 use super::*;
 use crate::ambience;
@@ -13,13 +13,16 @@ const CARD_W: f32 = 138.0;
 const CARD_H: f32 = 200.0;
 const HELPER_W: f32 = 120.0;
 /// 卡片攤開後多出來的寬度
-const DETAIL_W: f32 = 204.0;
+const DETAIL_W: f32 = 236.0;
 const GAP: f32 = 8.0;
 /// 同一組人站在同一塊底座上：底座比卡片大一圈，和別組離遠一點
 const TRAY: f32 = 6.0;
 const TRAY_GAP: f32 = 20.0;
 /// 清單一行的高度
 const ROW: f32 = 23.0;
+/// 思考與說的話：一行的高度、兩段之間的空隙
+const LINE: f32 = 16.0;
+const BREAK: f32 = 5.0;
 const PAD: f32 = 14.0;
 /// 頭可以探出卡面上緣的高度
 const PEEK: f32 = 14.0;
@@ -65,7 +68,8 @@ struct Tile {
     changed: f32,
     clock: String,
     todos: Vec<Todo>,
-    steps: Vec<Step>,
+    words: Vec<Words>,
+    action: Option<String>,
     focus: f32,
     ticked: f32,
     exit: Option<Exit>,
@@ -167,7 +171,8 @@ impl Island {
                 changed: a.exit.map_or(a.changed, |e| e.at),
                 clock: if a.agent.since > 0 { elapsed(now - a.agent.since) } else { String::new() },
                 todos: a.agent.todos.clone(),
-                steps: a.agent.steps.clone(),
+                words: a.agent.words.clone(),
+                action: a.agent.action.clone(),
                 focus: a.focus.pos,
                 ticked: a.ticked,
                 exit: a.exit,
@@ -193,7 +198,8 @@ impl Island {
                 changed: f32::NEG_INFINITY,
                 clock: String::new(),
                 todos: Vec::new(),
-                steps: Vec::new(),
+                words: Vec::new(),
+                action: None,
                 focus: 0.0,
                 ticked: f32::NEG_INFINITY,
                 exit: None,
@@ -404,7 +410,7 @@ impl Island {
         face
     }
 
-    /// 攤開後的右半邊：她自己列的待辦（沒有就列最近做了什麼），底下是最近跟誰說過話。
+    /// 攤開後的右半邊：她的思考與說的話、自己列的待辦（沒有就放最近一個動作），底下是最近跟誰說過話。
     fn paint_detail(&mut self, c: &Card, tile: &Tile, x: f32, y: f32, w: f32, h: f32) {
         // 哪個專案、在哪台電腦
         let place = [Some(tile.project.as_str()), tile.who.home.as_ref().map(|h| h.name.as_str())];
@@ -433,9 +439,20 @@ impl Island {
         }
         let area = Rect::from_min_max(Pos2::new(x, y + 30.0), Pos2::new(x + w, bottom));
         if tile.todos.is_empty() {
-            self.paint_steps(c, tile, area);
+            let mut room = area;
+            if let Some(action) = &tile.action {
+                room.max.y -= ROW;
+                let live = *action == tile.doing;
+                if live {
+                    highlight(c, area, room.max.y, tile.look.accent);
+                }
+                self.paint_row(c, area.left(), room.max.y, area.width(), action, if live { Progress::Doing } else { Progress::Done }, 1.0, tile.look.accent);
+            }
+            self.paint_words(c, tile, room, usize::MAX);
         } else {
-            self.paint_todos(c, tile, area);
+            let mut rest = area;
+            rest.min.y = self.paint_words(c, tile, area, 2);
+            self.paint_todos(c, tile, rest);
         }
     }
 
@@ -480,20 +497,25 @@ impl Island {
         }
     }
 
-    /// 沒有待辦清單時，列出最近做了什麼；新的在上面。
-    fn paint_steps(&self, c: &Card, tile: &Tile, area: Rect) {
-        for (i, step) in tile.steps.iter().take((area.height() / ROW) as usize).enumerate() {
-            let y = area.top() + i as f32 * ROW;
-            let live = i == 0 && step.text == tile.doing;
-            let times = if step.times > 1 { c.text_w(&format!("×{}", step.times), 10.5, W::Regular) + 8.0 } else { 0.0 };
-            if live {
-                highlight(c, area, y, tile.look.accent);
+    /// 最近的思考與說的話，新的在上面；說出口的亮、心裡想的淡。最多 `most` 行，回傳畫到哪個高度。
+    fn paint_words(&self, c: &Card, tile: &Tile, area: Rect, most: usize) -> f32 {
+        let on = mix(c.skin.raised, tile.look.accent, 0.3);
+        let (mut y, mut left) = (area.top(), most);
+        for words in &tile.words {
+            let room = (((area.bottom() - y) / LINE).max(0.0) as usize).min(left);
+            if room == 0 {
+                break;
             }
-            self.paint_row(c, area.left(), y, area.width() - times, &step.text, if live { Progress::Doing } else { Progress::Done }, 1.0, tile.look.accent);
-            if times > 0.0 {
-                c.centered_text(area.right(), y + ROW / 2.0, &format!("×{}", step.times), 10.5, W::Regular, legible(c.skin.gray, mix(c.skin.raised, tile.look.accent, 0.3)), H::Right);
+            let color = if words.thought { legible(c.skin.gray, on) } else { c.skin.text };
+            let lines = c.wrap(&words.text, 11.5, W::Regular, area.width(), room);
+            for line in lines.iter() {
+                c.centered_text(area.left(), y + LINE / 2.0, line, 11.5, W::Regular, color, H::Left);
+                y += LINE;
             }
+            left -= lines.len().min(left);
+            y += BREAK;
         }
+        y
     }
 
     /// 清單的一行。`fresh` 0..1 是打勾畫到哪裡。
@@ -618,7 +640,8 @@ fn sample() -> Tile {
         changed: f32::NEG_INFINITY,
         clock: String::new(),
         todos: Vec::new(),
-        steps: Vec::new(),
+        words: Vec::new(),
+        action: None,
         focus: 0.0,
         ticked: f32::NEG_INFINITY,
         exit: None,

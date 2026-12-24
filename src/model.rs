@@ -37,12 +37,11 @@ pub struct Home {
     pub name: String,
 }
 
-/// 做過的一個步驟；連續重複的合併計次。
+/// 工作途中的一段思考，或說出口的一段話。
 #[derive(Clone, Debug, PartialEq)]
-pub struct Step {
-    pub mood: Mood,
+pub struct Words {
+    pub thought: bool,
     pub text: String,
-    pub times: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,8 +69,10 @@ pub struct Agent {
     pub since: i64,
     /// 她自己列的待辦清單
     pub todos: Vec<Todo>,
-    /// 最近的步驟，新的在前
-    pub steps: Vec<Step>,
+    /// 最近的思考與說的話，新的在前
+    pub words: Vec<Words>,
+    /// 最近一個動作；指令照原文
+    pub action: Option<String>,
     pub question: Option<Question>,
 }
 

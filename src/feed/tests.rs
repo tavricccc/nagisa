@@ -90,7 +90,7 @@ fn work_then_finish_reports_the_last_words() {
     lab.run("r1", "a", "running");
     lab.item("i1", "a", "r1", "command_execution", "running", r#"{"input":"cd /x && RUST_LOG=1 cargo build"}"#);
     let (agents, events) = lab.poll();
-    assert_eq!(agents[0].doing, "執行 cargo");
+    assert_eq!(agents[0].doing, "RUST_LOG=1 cargo build");
     assert_eq!(agents[0].mood, Mood::Run);
     assert!(events.is_empty(), "啟動時不補報舊事件");
     lab.message("m", "a", "r1", "assistant", r###"{"text":"## 好了\n**全部**測試通過，見 [報告](http://x)"}"###);
@@ -186,25 +186,37 @@ fn tool_names_become_plain_words() {
     assert_eq!(tool("Read", r#"{"file_path":"C:\\a\\main.rs","limit"#), (Mood::Read, "讀 main.rs".into()));
     assert_eq!(tool("mcp__t3-code__delegate_task", "{}").0, Mood::Delegate);
     assert_eq!(tool("t3-code.t3_thread_send", "{}").1, "傳訊息給隊友");
-    assert_eq!(command("cd ~/.t3; python - <<'E'\nx"), "執行 python");
-    assert_eq!(command("\"C:/Program Files/x/app.exe\" --a"), "執行 app");
+    assert_eq!(tool("mcp__fastsh__run_batch", r#"{"cwd":"C:/x","cmds":["git commit -m \"a b\"","ls"]}"#).1, "git commit -m \"a b\"");
+    assert_eq!(tool("PowerShell", r#"{"command":"Get-Date\nls"#).1, "Get-Date ls");
+    assert_eq!(tool("Skill", "{}").1, "skill");
 }
 
 #[test]
-fn recent_steps_and_current_todo_are_listed() {
+fn commands_keep_their_own_words() {
+    assert_eq!(command("ls -la src"), "ls -la src");
+    assert_eq!(command("cd ~/.t3; python - <<'E'\nx"), "python - <<'E' x");
+    assert_eq!(command("cd ~/.t3"), "cd ~/.t3");
+    assert_eq!(command(r#""C:\Program Files\PowerShell\7\pwsh.exe" -Command 'git status --short; rg "a"'"#), "git status --short; rg \"a\"");
+    assert_eq!(command(""), "執行指令");
+}
+
+#[test]
+fn words_latest_action_and_todos_are_listed() {
     let mut lab = Lab::new("steps");
     lab.thread("a", "claude-opus-5-6", None);
     lab.run("r", "a", "running");
     lab.item("1", "a", "r", "dynamic_tool", "completed", r#"{"toolName":"Read","input":{"file_path":"/x/main.rs"}}"#);
     lab.item("2", "a", "r", "file_change", "completed", r#"{"fileName":"/x/main.rs"}"#);
-    lab.item("3", "a", "r", "reasoning", "completed", "{}");
+    lab.item("3", "a", "r", "reasoning", "completed", r#"{"text":"先看測試"}"#);
+    lab.item("3b", "a", "r", "assistant_message", "completed", r#"{"text":"我來改 **main**"}"#);
+    lab.item("3c", "a", "r", "reasoning", "completed", "{}");
     lab.item("4", "a", "r", "file_change", "completed", r#"{"fileName":"/x/main.rs"}"#);
     lab.item("5", "a", "r", "command_execution", "running", r#"{"input":"cargo test"}"#);
     let steps = r#"{"steps":[{"text":"讀程式","status":"completed"},{"text":"跑測試","status":"running"},{"text":"交件","status":"pending"}]}"#;
     lab.db.execute("INSERT INTO orchestration_v2_projection_plans VALUES('p','r','todo_list',?1)", [steps]).unwrap();
     let a = &lab.poll().0[0];
-    let list: Vec<_> = a.steps.iter().map(|s| (s.text.as_str(), s.times)).collect();
-    assert_eq!(list, [("執行 cargo", 1), ("改 main.rs", 2), ("讀 main.rs", 1)]);
+    assert_eq!(a.action.as_deref(), Some("cargo test"));
+    assert_eq!(a.words.iter().map(|w| (w.thought, w.text.as_str())).collect::<Vec<_>>(), [(false, "我來改 main"), (true, "先看測試")]);
     assert_eq!(a.todos.iter().map(|t| (t.text.as_str(), t.state)).collect::<Vec<_>>(), [("讀程式", Progress::Done), ("跑測試", Progress::Doing), ("交件", Progress::Waiting)]);
 }
 

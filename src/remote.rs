@@ -300,7 +300,7 @@ impl Machine {
         };
         let project = self.project(t3, thread["projectId"].as_str().unwrap_or_default())?;
         let asking = thread["waitingForInput"] == true;
-        let Activity { mood, doing, steps } = detail.activity;
+        let Activity { mood, doing, words, action } = detail.activity;
         Ok(Some(Agent {
             who,
             project,
@@ -309,7 +309,8 @@ impl Machine {
             doing: if asking { "等你回覆".into() } else { doing },
             since: detail.since,
             todos: detail.todos,
-            steps,
+            words,
+            action,
             question: asking.then(|| detail.question.unwrap_or(Question { text: "有問題想問你".into(), options: vec![] })),
         }))
     }
@@ -392,7 +393,7 @@ impl Detail {
             })
             .collect();
         Self {
-            activity: Activity::of(&steps),
+            activity: Activity::of(&steps, items.iter().filter_map(|i| Words::of(i["type"].as_str()?, i["text"].as_str()?))),
             since: active.and_then(|r| r["requestedAt"].as_str()).map_or(0, millis),
             todos,
             question: items.iter().find(|i| i["type"] == "user_input_request" && i["status"] != "completed").map(|i| feed::question("user_input", Some(&text(i)), None)),

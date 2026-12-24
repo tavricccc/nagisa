@@ -187,9 +187,9 @@ impl Feed {
             let Some((mut who, project)) = self.persona(&thread)? else { continue };
             who.driver = driver;
             who.model = model.unwrap_or(who.model);
-            let Activity { mood, doing, steps } = self.activity("run_id", &run)?;
+            let Activity { mood, doing, words, action } = self.activity("run_id", &run)?;
             let todos = self.todos(&run)?;
-            let agent = Agent { who, project, status: Status::Working, mood, doing, since: millis(&at), todos, steps, question: None };
+            let agent = Agent { who, project, status: Status::Working, mood, doing, since: millis(&at), todos, words, action, question: None };
             // 同一對話有多個回合時，以最新的為準。
             out.retain(|e| e.agent.who.id != thread);
             out.push(Entry { agent, run });
@@ -217,10 +217,10 @@ impl Feed {
             }
             let Some((lead, project)) = self.persona(&parent)? else { continue };
             let title = title.filter(|t| !t.trim().is_empty()).or(prompt).unwrap_or_else(|| "協助處理".into());
-            let Activity { mood, doing, steps } = self.activity("thread_id", &id)?;
+            let Activity { mood, doing, words, action } = self.activity("thread_id", &id)?;
             let who = Persona { id, title: tidy(&title, 60), model: model.unwrap_or(lead.model), driver, parent: Some(parent), home: None };
             let since = at.as_deref().map_or(0, millis);
-            out.push(Entry { agent: Agent { who, project, status: Status::Working, mood, doing, since, todos: Vec::new(), steps, question: None }, run: String::new() });
+            out.push(Entry { agent: Agent { who, project, status: Status::Working, mood, doing, since, todos: Vec::new(), words, action, question: None }, run: String::new() });
         }
         Ok(())
     }
@@ -237,12 +237,12 @@ impl Feed {
                 "SELECT EXISTS(SELECT 1 FROM {T}subagents WHERE thread_id=?1 AND status IN ('pending','starting','running','waiting'))"
             ))?.query_row([&lead], |r| r.get(0))?;
             let Some((who, project)) = self.persona(&lead)?.filter(|_| pending) else { continue };
-            let Activity { steps, .. } = match self.last_run(&lead)? {
+            let Activity { words, action, .. } = match self.last_run(&lead)? {
                 Some(run) => self.activity("run_id", &run)?,
                 None => Activity::default(),
             };
             let doing = "等隊友回報".into();
-            let agent = Agent { who, project, status: Status::Waiting, mood: Mood::Wait, doing, since, todos: Vec::new(), steps, question: None };
+            let agent = Agent { who, project, status: Status::Waiting, mood: Mood::Wait, doing, since, todos: Vec::new(), words, action, question: None };
             out.push(Entry { agent, run: String::new() });
         }
         Ok(())
@@ -279,7 +279,8 @@ impl Feed {
                         doing: String::new(),
                         since: millis(&at),
                         todos: Vec::new(),
-                        steps: Vec::new(),
+                        words: Vec::new(),
+                        action: None,
                         question: None,
                     };
                     out.push(Entry { agent, run: String::new() });
@@ -332,14 +333,22 @@ impl Feed {
             .optional()
     }
 
-    /// 目前動作與最近的步驟。`column` 是 `run_id` 或 `thread_id`。
+    /// 目前動作、最近的思考與說的話。`column` 是 `run_id` 或 `thread_id`。
     fn activity(&self, column: &str, id: &str) -> rusqlite::Result<Activity> {
         let mut stmt = self.db.prepare_cached(&format!(
             "SELECT type, status, json_extract(payload_json,'$.toolName'), substr(json_extract(payload_json,'$.input'),1,600), json_extract(payload_json,'$.fileName')
              FROM {T}turn_items WHERE {column}=?1 ORDER BY ordinal DESC LIMIT 30"
         ))?;
         let items: Vec<Item> = stmt.query_map([id], Item::read)?.collect::<rusqlite::Result<_>>()?;
-        Ok(Activity::of(&items))
+        // 一段話之後可能接著做很多事，不能只從最近的項目裡找。
+        let mut stmt = self.db.prepare_cached(&format!(
+            "SELECT type, substr(json_extract(payload_json,'$.text'),1,600) FROM {T}turn_items
+             WHERE {column}=?1 AND type IN ('assistant_message','reasoning') AND trim(COALESCE(json_extract(payload_json,'$.text'),''))<>''
+             ORDER BY ordinal DESC LIMIT {}",
+            Words::KEPT
+        ))?;
+        let said: Vec<(String, String)> = stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(Activity::of(&items, said.iter().filter_map(|(kind, text)| Words::of(kind, text))))
     }
 
     fn todos(&self, run: &str) -> rusqlite::Result<Vec<Todo>> {
@@ -528,38 +537,42 @@ impl Feed {
 pub(crate) struct Activity {
     pub mood: Mood,
     pub doing: String,
-    pub steps: Vec<Step>,
+    pub words: Vec<Words>,
+    pub action: Option<String>,
+}
+
+impl Words {
+    /// 最多留幾段。
+    const KEPT: usize = 4;
+
+    pub(crate) fn of(kind: &str, text: &str) -> Option<Self> {
+        let thought = match kind {
+            "reasoning" => true,
+            "assistant_message" => false,
+            _ => return None,
+        };
+        let text = tidy(text, 160);
+        (!text.is_empty()).then_some(Self { thought, text })
+    }
 }
 
 impl Default for Activity {
     fn default() -> Self {
-        Self { mood: Mood::Think, doing: "思考中".into(), steps: Vec::new() }
+        Self { mood: Mood::Think, doing: "思考中".into(), words: Vec::new(), action: None }
     }
 }
 
 impl Activity {
-    /// 最多記住幾種步驟。
-    const STEPS: usize = 5;
-
-    /// `items` 新的在前。
-    pub fn of(items: &[Item]) -> Self {
-        let mut out = Self::default();
+    /// `items` 與 `words` 都是新的在前。
+    pub fn of(items: &[Item], words: impl Iterator<Item = Words>) -> Self {
+        let mut out = Self { words: words.take(Words::KEPT).collect(), ..Self::default() };
         // 正在跑的步驟優先；都結束了就是在想下一步。
         let running = items.iter().filter(|i| matches!(i.status.as_str(), "running" | "pending" | "waiting")).find_map(Item::describe);
         let speaking = || items.iter().find(|i| i.describe().is_some()).filter(|i| i.kind == "assistant_message").and_then(Item::describe);
         if let Some((mood, doing)) = running.or_else(speaking) {
             (out.mood, out.doing) = (mood, doing);
         }
-        // 思考與說話夾在每一步之間，列出來只會洗版。
-        for (mood, text) in items.iter().filter_map(Item::describe).filter(|(mood, _)| !matches!(mood, Mood::Think | Mood::Talk)) {
-            if let Some(last) = out.steps.last_mut().filter(|s| s.text == text) {
-                last.times += 1;
-            } else if out.steps.len() < Self::STEPS {
-                out.steps.push(Step { mood, text, times: 1 });
-            } else {
-                break;
-            }
-        }
+        out.action = items.iter().filter_map(Item::describe).find(|(mood, _)| !matches!(mood, Mood::Think | Mood::Talk)).map(|(_, text)| text);
         out
     }
 }
@@ -600,11 +613,7 @@ impl Item {
 
 fn tool(name: &str, input: &str) -> (Mood, String) {
     let short = name.rsplit("__").next().unwrap_or(name).rsplit('.').next().unwrap_or(name).to_lowercase();
-    // input 只取了開頭一段，不一定是完整 JSON，直接找欄位。
-    let path = ["file_path", "path", "notebook_path"].iter().find_map(|k| {
-        let rest = input.split_once(&format!("\"{k}\":"))?.1.trim_start().strip_prefix('"')?;
-        file_name(&rest.split('"').next()?.replace("\\\\", "/"))
-    });
+    let path = ["file_path", "path", "notebook_path"].iter().find_map(|k| file_name(&text_field(input, k)?));
     let has = |keys: &[&str]| keys.iter().any(|k| short.contains(k));
     if has(&["delegate_task", "spawn_agent"]) || short == "agent" || short == "task" {
         (Mood::Delegate, "派工給隊友".into())
@@ -623,26 +632,45 @@ fn tool(name: &str, input: &str) -> (Mood, String) {
     } else if has(&["pull_request", "issue"]) {
         (Mood::Read, "處理 GitHub".into())
     } else if has(&["run", "powershell", "bash", "exec", "shell"]) {
-        (Mood::Run, "執行指令".into())
+        (Mood::Run, command(&["command", "cmd", "cmds"].iter().find_map(|k| text_field(input, k)).unwrap_or_default()))
     } else {
-        (Mood::Run, "使用工具".into())
+        (Mood::Run, if short.is_empty() { "使用工具".into() } else { short })
     }
 }
 
-/// 指令只留下主角，例如 `cd x && FOO=1 cargo build` → 「執行 cargo」。
+/// 從 JSON 取一段文字；是清單就取第一個。
+/// 內容只取了開頭，不一定是完整 JSON，所以直接找欄位。
+fn text_field(json: &str, key: &str) -> Option<String> {
+    let rest = json.split_once(&format!("\"{key}\":"))?.1.trim_start().trim_start_matches('[').trim_start().strip_prefix('"')?;
+    let mut escaped = false;
+    let end = rest.find(|c| {
+        let end = c == '"' && !escaped;
+        escaped = c == '\\' && !escaped;
+        end
+    });
+    let raw = &rest[..end.unwrap_or(rest.len())];
+    Some(serde_json::from_str(&format!("\"{raw}\"")).unwrap_or_else(|_| raw.to_owned()))
+}
+
+/// 指令照原文，壓成一行。只去掉外層的 PowerShell 與開頭的切換資料夾，否則一行裡看不到真正的指令。
 fn command(input: &str) -> String {
-    let main = input
-        .split(['\n', ';', '|', '&'])
-        .map(str::trim)
-        .find_map(|part| {
-            // 路徑有空白時會用引號包起來，要整段取。
-            let quoted = part.strip_prefix('"').and_then(|p| p.split('"').next());
-            let word = quoted.or_else(|| part.split_whitespace().find(|w| !w.contains('=') && !w.starts_with('-')))?;
-            (!matches!(word, "cd" | "set" | "export" | "sleep" | "mkdir" | "echo" | "true" | "Set-Location") && !word.starts_with(['#', '$', '('])).then_some(word)
-        })
-        .and_then(file_name)
-        .filter(|w| w.len() <= 18 && w.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)));
-    main.map_or("執行指令".into(), |w| format!("執行 {}", w.trim_end_matches(".exe")))
+    let mut text = input.trim();
+    if let Some((shell, inner)) = text.split_once(" -Command ") {
+        if shell.trim_end_matches('"').to_lowercase().ends_with("pwsh.exe") || shell.trim_end_matches('"').to_lowercase().ends_with("powershell.exe") {
+            let inner = inner.trim();
+            text = ['"', '\''].iter().find_map(|&q| inner.strip_prefix(q).map(|i| i.strip_suffix(q).unwrap_or(i))).unwrap_or(inner).trim();
+        }
+    }
+    while text.starts_with("cd ") || text.starts_with("Set-Location ") {
+        let Some(end) = text.find(['\n', ';', '&']) else { break };
+        let rest = text[end..].trim_start_matches(['\n', '\r', ';', '&', ' ']);
+        if rest.is_empty() {
+            break;
+        }
+        text = rest;
+    }
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() { "執行指令".into() } else { line.chars().take(120).collect() }
 }
 
 fn file_name(path: &str) -> Option<String> {
