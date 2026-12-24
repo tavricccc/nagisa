@@ -285,3 +285,20 @@ fn the_todo_list_points_at_the_step_in_progress() {
     assert_eq!(stage::focus(&list(&[Done, Waiting])), 1, "沒有正在做的就看下一項");
     assert_eq!(stage::focus(&list(&[Done, Done])), 2);
 }
+
+#[test]
+fn the_last_result_shrinks_lingers_then_leaves_until_someone_works_again() {
+    let (mut i, mut t) = (Island { hide_when_idle: true, ..Default::default() }, 0.0);
+    i.set_snapshot(state(vec![agent("a", None)]));
+    run(&mut i, &mut t, 60.0, None);
+    assert!(!i.concealed(), "有人在工作就一直在");
+    i.set_snapshot(state(vec![]));
+    i.push_event(Event::Finished { who: who("a", "gpt", None), text: "好".into(), failed: false });
+    run(&mut i, &mut t, DONE_STAY + 1.0, None);
+    assert!(i.view() == View::Pill && !i.concealed(), "先縮回膠囊");
+    run(&mut i, &mut t, IDLE_STAY + 1.5, None);
+    assert!(i.concealed(), "過幾秒才收起來");
+    i.set_snapshot(state(vec![agent("b", None)]));
+    run(&mut i, &mut t, 1.0, None);
+    assert!(!i.concealed());
+}

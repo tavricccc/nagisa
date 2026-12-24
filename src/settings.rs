@@ -3,7 +3,7 @@ use crate::skin::Theme;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// 完成或提問時播放提示音
@@ -13,6 +13,12 @@ pub struct Settings {
     pub theme: Theme,
     /// 自己調過的主題，換去別的還找得回來
     pub mine: Option<Theme>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { sound: false, hide_when_idle: true, theme: Theme::default(), mine: None }
+    }
 }
 
 fn file() -> Option<PathBuf> {

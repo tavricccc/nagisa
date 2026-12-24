@@ -47,6 +47,8 @@ const MEMBER_STAY: f32 = 0.7;
 const MEMBER_GAP: f32 = 0.32;
 /// 同一位主導者的派工（交件）在這段時間內接連發生，就併成一幕
 const JOIN: f32 = 3.2;
+/// 沒有人工作後，膠囊再留幾秒才收起來
+const IDLE_STAY: f32 = 5.0;
 const RECENT_KEEP: usize = 3;
 
 pub enum Popup {
@@ -160,6 +162,8 @@ pub struct Island {
     pub library: Library,
     /// 沒有人工作時整座島收起來
     pub hide_when_idle: bool,
+    /// 上次還有事情可看的時間
+    busy_at: f32,
     theme: Theme,
     /// 使用者自己調過的主題
     pub mine: Option<Theme>,
@@ -216,6 +220,7 @@ impl Default for Island {
             recent: VecDeque::new(),
             library: Library::default(),
             hide_when_idle: false,
+            busy_at: 0.0,
             theme: Theme::default(),
             mine: None,
             skin: Skin::default(),
@@ -386,7 +391,10 @@ impl Island {
             View::Studio => studio::STUDIO,
         };
         (self.w.target, self.h.target) = (size.x, size.y);
-        let hidden = !self.snapshot.online && self.popup.is_none() && self.studio.is_none() || self.hide_when_idle && self.view == View::Pill && self.stage.actors.is_empty();
+        if self.view != View::Pill || !self.stage.actors.is_empty() {
+            self.busy_at = t;
+        }
+        let hidden = !self.snapshot.online && self.popup.is_none() && self.studio.is_none() || self.hide_when_idle && t - self.busy_at > IDLE_STAY;
         self.shown.target = if hidden { 0.0 } else { 1.0 };
         for s in [&mut self.w, &mut self.h, &mut self.shown, &mut self.scroll] {
             s.step(dt);
