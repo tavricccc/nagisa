@@ -99,10 +99,6 @@ impl Island {
             self.keep_theme();
         }
         let y = PAD_Y + PAD_H + 14.0;
-        if self.chip(c, LEFT, y, 48.0, "流光", self.theme.glow) {
-            self.adjust(Theme { glow: !self.theme.glow, ..self.theme });
-            self.keep_theme();
-        }
         let hover = self.hovered(c, right - 64.0, y, 64.0, 28.0);
         let fill = mix(c.skin.text, c.skin.base, if hover { 0.14 } else { 0.0 });
         c.fill(right - 64.0, y, 64.0, 28.0, 14.0, fill);
@@ -198,7 +194,7 @@ impl Island {
 
     /// 開關；回傳這一刻有沒有被按下。
     fn chip(&self, c: &Card, x: f32, y: f32, w: f32, label: &str, on: bool) -> bool {
-        let h = if w > 60.0 { 21.0 } else { 28.0 };
+        let h = 21.0;
         let hover = self.hovered(c, x, y, w, h);
         let fill = if on { mix(c.skin.base, c.skin.text, 0.24) } else { mix(c.skin.base, c.skin.text, 0.06) };
         let fill = mix(fill, c.skin.text, if hover { 0.08 } else { 0.0 });

@@ -66,8 +66,6 @@ pub struct Theme {
     pub base: Rgb,
     /// 主色；`None` 時每位角色用自己的代表色
     pub accent: Option<Rgb>,
-    /// 島緣的流光
-    pub glow: bool,
 }
 
 impl Default for Theme {
@@ -77,7 +75,7 @@ impl Default for Theme {
 }
 
 const fn preset(base: Rgb, accent: Option<Rgb>) -> Theme {
-    Theme { base, accent, glow: true }
+    Theme { base, accent }
 }
 
 pub const PRESETS: [(&str, Theme); 6] = [
@@ -202,7 +200,7 @@ mod tests {
         for i in 0..36 {
             for l in 0..=20 {
                 let base = Rgb::hsl(i as f32 / 36.0, 0.35, l as f32 / 20.0);
-                let s = Skin::of(&Theme { base, ..Default::default() });
+                let s = Skin::of(&Theme { base, accent: None });
                 for c in [s.text, s.body, s.gray, s.dim, s.red, s.green, s.yellow] {
                     assert!(contrast(c, s.base) >= 4.45, "{base:?} {c:?} {}", contrast(c, s.base));
                 }

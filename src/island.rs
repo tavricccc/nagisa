@@ -4,7 +4,6 @@ use crate::chara::puppet::{Library, Mood, Puppet, Stand};
 use crate::chara::roster::{self, Figure};
 use crate::mask::Mask;
 use crate::model::*;
-use crate::rim;
 use crate::skin::{Skin, Theme};
 use crate::upstream::anim::{approach, smoothstep, Spring};
 use crate::upstream::fluid::Fluid;
@@ -551,16 +550,6 @@ impl Island {
         self.stage.look(&who).accent
     }
 
-    /// 島緣流光用的顏色：提示時只用當事人，平常是所有正在忙的人。
-    fn rim_colors(&mut self) -> Vec<Color32> {
-        if self.popup.is_some() {
-            let main = self.leading_color();
-            return vec![main, mix(main, Color32::WHITE, 0.35)];
-        }
-        let busy: Vec<Persona> = self.stage.actors.iter().filter(|a| a.exit.is_none()).map(|a| a.agent.who.clone()).collect();
-        busy.iter().map(|w| self.stage.look(w).accent).collect()
-    }
-
     /// 讓某個場景裡的演員推進動作，再交給 `draw` 畫。
     fn act(&mut self, who: &Persona, view: View, mood: Mood, face: Pos2, draw: impl FnOnce(&mut Puppet, &mut Library)) {
         let look = self.stage.look(who);
@@ -627,9 +616,6 @@ impl Island {
         }
         self.paint_view(ui, self.view, rect, clip, new, true);
         self.paint_drops(ui);
-        let colors = if alarm { vec![theme::YELLOW, mix(theme::YELLOW, Color32::WHITE, 0.4)] } else { self.rim_colors() };
-        let outline = shape::outline(rect, flare, flare_h, radius);
-        rim::draw(ui.painter(), &outline, &colors, self.t, if self.theme.glow { 0.55 + 0.45 * open } else { 0.0 } * self.shown.pos.clamp(0.0, 1.0));
         self.cast_cleanup();
     }
 

@@ -404,8 +404,6 @@ impl Island {
         if tile.asking {
             let beat = 0.5 + 0.5 * (t * 4.0).sin();
             c.stroke(x, top, w, h - PEEK, 16.0, 1.6, alpha(theme::YELLOW, 0.55 + 0.45 * beat));
-        } else if lift > 0.01 {
-            c.stroke(x + 0.5, top + 0.5, w - 1.0, h - PEEK - 1.0, 15.5, 1.0, alpha(soft, 0.45 * lift));
         }
         if hover && self.clicked {
             self.open(&tile.who);

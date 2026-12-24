@@ -9,7 +9,6 @@ pub mod island;
 pub mod mask;
 pub mod model;
 pub mod remote;
-pub mod rim;
 pub mod settings;
 pub mod shell;
 pub mod skin;
