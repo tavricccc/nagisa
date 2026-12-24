@@ -1,4 +1,4 @@
-//! 自動彈出的提示：做完、出錯、有問題要問你。
+//! 自動彈出的提示：做完、出錯、有問題要問你、工作途中說的話。
 use super::*;
 use crate::emote;
 use crate::upstream::anim::{ease_out_back, ease_out_cubic};
@@ -10,12 +10,25 @@ const ALERT: Vec2 = Vec2::new(500.0, 172.0);
 const TEXT_X: f32 = 176.0;
 const TEXT_W: f32 = ALERT.x - TEXT_X - 24.0;
 
+/// 說話的提示：比其他提示小，高度跟著行數走
+const SAY_W: f32 = 430.0;
+const SAY_X: f32 = 112.0;
+const SAY_TEXT: f32 = SAY_W - SAY_X - 22.0;
+const SAY_LINES: usize = 4;
+
+fn say_height(text: &str) -> f32 {
+    // 沒有畫布可以排版時先估行數，寧可多一行；`text_width` 是以 12 級字估的。
+    let lines = (pill::text_width(text) * 1.1 / SAY_TEXT).ceil().clamp(2.0, SAY_LINES as f32);
+    52.0 + lines * 18.5 + 8.0
+}
+
 impl Island {
     pub(super) fn popup_size(&self) -> Vec2 {
         match self.popup.as_ref().map(|p| &p.what) {
             Some(Popup::Talk { .. }) => theatre::TALK,
             Some(Popup::Squad { members, .. }) => theatre::squad_size(members.len()),
             Some(Popup::Ask { question, .. }) if !question.options.is_empty() => ALERT + Vec2::new(0.0, 26.0),
+            Some(Popup::Say { text, .. }) => Vec2::new(SAY_W, say_height(text)),
             // 收起途中內容已經換掉，尺寸不再重要。
             _ => ALERT,
         }
@@ -43,6 +56,10 @@ impl Island {
                 self.paint_options(c, &question.options, since);
                 who
             }
+            Popup::Say { who, text } => {
+                self.paint_say(c, who, text, since);
+                who
+            }
             Popup::Talk { from, to, kind, text, left } => {
                 self.paint_talk(c, from, to, *kind, text, left.as_deref(), since);
                 to
@@ -54,6 +71,19 @@ impl Island {
         if click {
             self.open(&target);
         }
+    }
+
+    fn paint_say(&mut self, c: &Card, who: &Persona, text: &str, since: f32) {
+        let accent = self.stage.look(who).accent;
+        let enter = ease_out_cubic(since / 0.5);
+        c.glow(58.0, 60.0, 80.0, alpha(accent, 0.30));
+        let face = c.pos(58.0, 58.0 + (1.0 - enter) * 60.0);
+        let fade = Some((c.pos(92.0, 0.0).x, c.pos(110.0, 0.0).x));
+        let stand = Stand { face, scale: 0.34, bake: 0.36, tint: Color32::WHITE, mask: self.frame, fade };
+        self.act(who, View::Popup, Mood::Talk, face, |p, lib| p.draw(&c.painter, lib, stand));
+        let title = c.fit(&who.title, 11.5, W::Semibold, SAY_TEXT);
+        c.faded(enter).text(SAY_X, 32.0, &title, 11.5, W::Semibold, c.skin.soft(accent), H::Left);
+        paragraph(c, SAY_X, 55.0, text, SAY_TEXT, SAY_LINES, since);
     }
 
     #[allow(clippy::too_many_arguments)]

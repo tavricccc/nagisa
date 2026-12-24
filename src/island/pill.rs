@@ -69,7 +69,7 @@ fn result(failed: bool) -> &'static str {
 }
 
 /// 中文字寬固定、英數約六成，不需要字型就能估寬，實際繪製再依寬度截斷。
-fn text_width(text: &str) -> f32 {
+pub(super) fn text_width(text: &str) -> f32 {
     text.chars().map(|c| if c.is_ascii() { 6.4 } else { 12.2 }).sum()
 }
 

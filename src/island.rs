@@ -59,6 +59,8 @@ const RECENT_KEEP: usize = 3;
 pub enum Popup {
     Done { who: Persona, text: String, failed: bool, took: Option<String> },
     Ask { who: Persona, question: Question },
+    /// 工作途中說的一段話
+    Say { who: Persona, text: String },
     /// `left` 有值時是同兩個人接著聊：她繼續站左邊，不重新進場
     Talk { from: Persona, to: Persona, kind: TalkKind, text: String, left: Option<String> },
     /// 一位主導者同時對好幾位隊友；`kind` 只會是派工或交件
@@ -79,6 +81,8 @@ impl Popup {
         match self {
             Popup::Done { .. } => DONE_STAY,
             Popup::Ask { .. } => ASK_STAY,
+            // 話越長留越久，讀得完
+            Popup::Say { text, .. } => (3.0 + 0.05 * text.chars().count() as f32).min(7.0),
             Popup::Talk { .. } if crowded => 3.1,
             Popup::Talk { .. } => TALK_STAY,
             Popup::Squad { members, .. } => TALK_STAY + MEMBER_STAY * members.len() as f32,
@@ -90,7 +94,7 @@ impl Popup {
         match self {
             Popup::Ask { .. } => 2,
             Popup::Done { .. } => 1,
-            Popup::Talk { .. } | Popup::Squad { .. } => 0,
+            Popup::Say { .. } | Popup::Talk { .. } | Popup::Squad { .. } => 0,
         }
     }
 
@@ -210,6 +214,8 @@ pub struct Island {
     talking: Option<String>,
     /// 已經彈過提示的提問
     asked: HashMap<String, Question>,
+    /// 每個人最近說過的話，用來認出新的一段
+    said: HashMap<String, String>,
     view: View,
     previous: View,
     /// 內容交叉淡入進度
@@ -263,6 +269,7 @@ impl Default for Island {
             drops: Vec::new(),
             talking: None,
             asked: HashMap::new(),
+            said: HashMap::new(),
             view: View::Pill,
             previous: View::Pill,
             blend: 1.0,
@@ -320,9 +327,45 @@ impl Island {
                 }
             }
         }
+        self.hear(&snapshot.agents);
         self.recent.retain(|r| !snapshot.agents.iter().any(|a| a.who.id == r.who.id));
         self.stage.sync(&snapshot.agents, self.t);
         self.snapshot = snapshot;
+    }
+
+    /// 工作途中說了新的話就彈出來。隊友的話不彈，否則一整隊會彈個不停。
+    fn hear(&mut self, agents: &[Agent]) {
+        self.said.retain(|id, _| agents.iter().any(|a| a.who.id == *id));
+        self.queue.retain(|p| !matches!(p, Popup::Say { who, .. } if !agents.iter().any(|a| a.who.id == who.id)));
+        for agent in agents.iter().filter(|a| a.who.parent.is_none()) {
+            let known = self.said.contains_key(&agent.who.id);
+            let last = self.said.entry(agent.who.id.clone()).or_default();
+            let Some(words) = agent.words.iter().find(|w| !w.thought).filter(|w| w.text != *last) else { continue };
+            let text = words.text.clone();
+            let growing = continues(last, &text);
+            last.clone_from(&text);
+            // 剛進場時已經說過的話不補報。
+            if !known {
+                continue;
+            }
+            let mine = |p: &Popup| matches!(p, Popup::Say { who, .. } if who.id == agent.who.id);
+            if growing {
+                // 話還沒說完：接著寫在同一則上，已經收掉的就不再彈。
+                let showing = self.popup.as_mut().filter(|p| mine(&p.what)).map(|p| {
+                    p.left = p.left.max(2.5);
+                    &mut p.what
+                });
+                if let Some(Popup::Say { text: shown, .. }) = showing.or_else(|| self.queue.iter_mut().find(|p| mine(p))) {
+                    *shown = text;
+                }
+                continue;
+            }
+            // 正在看面板就已經看得到；還在排隊的舊話也不必補演。
+            self.queue.retain(|p| !mine(p));
+            if self.view != View::Panel && agent.question.is_none() {
+                self.queue.push_back(Popup::Say { who: agent.who.clone(), text });
+            }
+        }
     }
 
     pub fn push_event(&mut self, event: Event) {
@@ -471,7 +514,7 @@ impl Island {
             match &popup {
                 Popup::Done { failed, .. } => self.actions.push(Action::Chime(if *failed { Tone::Fail } else { Tone::Done })),
                 Popup::Ask { .. } => self.actions.push(Action::Chime(Tone::Ask)),
-                Popup::Talk { .. } | Popup::Squad { .. } => {}
+                Popup::Say { .. } | Popup::Talk { .. } | Popup::Squad { .. } => {}
             }
             // 同兩個人接著聊：留在台上，只換台詞。
             let mut going_on = false;
@@ -577,7 +620,7 @@ impl Island {
         let who = match self.popup.as_ref().map(|p| &p.what) {
             Some(Popup::Ask { .. }) => return theme::YELLOW,
             Some(Popup::Done { failed: true, .. }) => return theme::RED,
-            Some(Popup::Done { who, .. }) => who.clone(),
+            Some(Popup::Done { who, .. } | Popup::Say { who, .. }) => who.clone(),
             Some(Popup::Talk { from, .. }) => from.clone(),
             Some(Popup::Squad { lead, .. }) => lead.clone(),
             None if self.snapshot.agents.iter().any(|a| a.status == Status::Asking) => return theme::YELLOW,
@@ -685,6 +728,12 @@ impl Island {
     fn hovered(&self, c: &Card, x: f32, y: f32, w: f32, h: f32) -> bool {
         c.live && self.cursor.is_some_and(|p| c.rect(x, y, w, h).contains(p))
     }
+}
+
+/// `now` 是不是 `before` 還沒說完的同一段話。
+fn continues(before: &str, now: &str) -> bool {
+    let same = before.chars().zip(now.chars()).take_while(|(a, b)| a == b).count();
+    !before.is_empty() && same * 2 >= before.chars().count()
 }
 
 fn seed(id: &str) -> u64 {

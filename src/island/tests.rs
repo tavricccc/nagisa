@@ -332,3 +332,57 @@ fn the_last_result_shrinks_lingers_then_leaves_until_someone_works_again() {
     run(&mut i, &mut t, 1.0, None);
     assert!(!i.concealed());
 }
+
+fn speaking(id: &str, lines: &[(bool, &str)]) -> Agent {
+    let words = lines.iter().map(|(thought, text)| Words { thought: *thought, text: (*text).into() }).collect();
+    Agent { words, ..agent(id, None) }
+}
+
+fn saying(i: &Island) -> Option<&str> {
+    match &i.popup.as_ref()?.what {
+        Popup::Say { text, .. } => Some(text),
+        _ => None,
+    }
+}
+
+#[test]
+fn new_words_open_the_island_once_and_fold_back() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_snapshot(state(vec![speaking("a", &[(false, "早就說過的話")])]));
+    run(&mut i, &mut t, 1.0, None);
+    assert_eq!(i.view(), View::Pill, "進場前說的不補報");
+    i.set_snapshot(state(vec![speaking("a", &[(true, "想一想"), (false, "早就說過的話")])]));
+    run(&mut i, &mut t, 0.5, None);
+    assert_eq!(i.view(), View::Pill, "思考不彈");
+    i.set_snapshot(state(vec![speaking("a", &[(false, "接著改版")])]));
+    run(&mut i, &mut t, 0.5, None);
+    assert_eq!((i.view(), saying(&i)), (View::Popup, Some("接著改版")));
+    // 同一段話越寫越長：原地更新
+    i.set_snapshot(state(vec![speaking("a", &[(false, "接著改版型的欄寬")])]));
+    assert_eq!((saying(&i), i.queue.len()), (Some("接著改版型的欄寬"), 0));
+    run(&mut i, &mut t, 8.0, None);
+    assert_eq!(i.view(), View::Pill);
+    i.set_snapshot(state(vec![speaking("a", &[(false, "接著改版型的欄寬，再檢查手機")])]));
+    run(&mut i, &mut t, 0.5, None);
+    assert_eq!(i.view(), View::Pill, "收掉後不因為同一段話再彈");
+}
+
+#[test]
+fn words_stay_quiet_for_helpers_and_the_open_panel_and_yield_to_results() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    let team = |lead: &str, kid: &str| state(vec![speaking("a", &[(false, lead)]), Agent { who: who("k", "claude", Some("a")), ..speaking("k", &[(false, kid)]) }]);
+    i.set_snapshot(team("一", "二"));
+    i.set_snapshot(team("一", "隊友說話"));
+    assert!(i.queue.is_empty());
+    run(&mut i, &mut t, 1.0, TOP);
+    assert_eq!(i.view(), View::Panel);
+    i.set_snapshot(team("面板上看得到", "隊友說話"));
+    assert!(i.queue.is_empty());
+    run(&mut i, &mut t, 1.0, None);
+    i.set_snapshot(team("全部做好", "隊友說話"));
+    run(&mut i, &mut t, 0.5, None);
+    assert!(saying(&i).is_some());
+    i.push_event(Event::Finished { who: who("a", "gpt", None), text: "全部做好".into(), failed: false });
+    run(&mut i, &mut t, 0.1, None);
+    assert!(matches!(i.popup, Some(Playing { what: Popup::Done { .. }, .. })));
+}

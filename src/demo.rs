@@ -19,7 +19,7 @@ const fn scene(name: &'static str, at: &'static [f32], hover: Option<(f32, f32)>
     Scene { name, at, hover, cues }
 }
 
-pub static SCENES: [Scene; 28] = [
+pub static SCENES: [Scene; 30] = [
     scene("pill", &[1.5], None, &[(0.0, |i| i.set_snapshot(lone_team()))]),
     scene("solo", &[1.5], None, &[(0.0, |i| i.set_snapshot(first(1)))]),
     scene("split", &[0.8, 0.95, 1.1, 1.3, 2.6], None, &[(0.0, |i| i.set_snapshot(lone_team())), (0.6, |i| i.set_snapshot(sessions()))]),
@@ -42,6 +42,8 @@ pub static SCENES: [Scene; 28] = [
     scene("panel-leave", &[2.3, 2.8, 4.2], Some((0.0, 6.0)), &[(0.0, |i| i.set_snapshot(team())), (1.8, |i| { i.set_snapshot(without(team(), "helper")); i.push_event(talk(TalkKind::Report)); })]),
     scene("done", &[0.45, 1.2, 2.4], None, &[(0.0, |i| { i.set_snapshot(team()); i.set_snapshot(without(team(), "lead")); i.push_event(finished(false)); })]),
     scene("fail", &[1.6], None, &[(0.0, |i| { i.set_snapshot(team()); i.push_event(finished(true)); })]),
+    scene("say", &[1.4, 1.9, 3.0], None, &[(0.0, |i| i.set_snapshot(team())), (1.2, |i| i.set_snapshot(spoke("價格表接好了，手機上的欄寬也不擠了。接下來檢查每一頁在小螢幕的樣子，順便把首頁的圖片壓小一點，載入會快很多。")))]),
+    scene("say-short", &[3.0], None, &[(0.0, |i| i.set_snapshot(team())), (1.2, |i| i.set_snapshot(spoke("我先看現在的首頁。")))]),
     scene("ask", &[0.7, 1.8], None, &[(0.0, |i| i.set_snapshot(asking()))]),
     scene("talk", &[0.35, 0.95, 1.7, 3.0], None, &[(0.0, |i| { i.set_snapshot(team()); i.push_event(talk(TalkKind::Message)); })]),
     scene("spawn", &[1.0, 1.8], None, &[(0.0, |i| { i.set_snapshot(team()); i.push_event(talk(TalkKind::Spawn)); })]),
@@ -139,6 +141,13 @@ fn sessions() -> Snapshot {
 fn moved(mut s: Snapshot) -> Snapshot {
     let a = &mut s.agents[3];
     (a.mood, a.doing) = (Mood::Write, "改 router.ts".into());
+    s
+}
+
+/// 工作途中說了一段新的話。
+fn spoke(text: &str) -> Snapshot {
+    let mut s = team();
+    s.agents[0].words.insert(0, Words { thought: false, text: text.into() });
     s
 }
 
