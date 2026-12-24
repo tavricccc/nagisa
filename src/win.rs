@@ -5,6 +5,7 @@ use std::os::windows::ffi::OsStrExt;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -36,7 +37,38 @@ pub fn single_instance() -> bool {
 }
 
 pub fn alert(text: &str) {
-    unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("T3 Code 動態島").as_ptr(), MB_ICONERROR) };
+    message(text, MB_ICONERROR);
+}
+
+pub fn notice(text: &str) {
+    message(text, MB_ICONINFORMATION);
+}
+
+fn message(text: &str, icon: MESSAGEBOX_STYLE) {
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("T3 Code 動態島").as_ptr(), icon | MB_SETFOREGROUND) };
+}
+
+/// 用目前的 Windows 帳號加密。
+pub fn seal(plain: &[u8]) -> Option<Vec<u8>> {
+    crypt(plain, |input, output| unsafe { CryptProtectData(input, std::ptr::null(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, output) })
+}
+
+pub fn unseal(sealed: &[u8]) -> Option<Vec<u8>> {
+    crypt(sealed, |input, output| unsafe { CryptUnprotectData(input, std::ptr::null_mut(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, output) })
+}
+
+fn crypt(data: &[u8], work: impl Fn(*const CRYPT_INTEGER_BLOB, *mut CRYPT_INTEGER_BLOB) -> i32) -> Option<Vec<u8>> {
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr().cast_mut() };
+    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    if work(&input, &mut output) == 0 {
+        return None;
+    }
+    // SAFETY: 成功時系統配置了 cbData 位元組，複製後立刻歸還。
+    unsafe {
+        let out = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        LocalFree(output.pbData.cast());
+        Some(out)
+    }
 }
 
 /// 在 T3 Code 打開指定對話。

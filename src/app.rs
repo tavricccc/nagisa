@@ -2,6 +2,8 @@
 use crate::demo;
 use crate::feed::{self, Update};
 use crate::island::{Action, Island, Pointer, Tone, CANVAS};
+use crate::model::{Agent, Snapshot};
+use crate::remote::{Access, Remote, Report};
 use crate::settings::Settings;
 use crate::shell::{Layout, Shell};
 use crate::tray::{Command, Tray};
@@ -15,7 +17,21 @@ use std::time::{Duration, Instant};
 
 enum Message {
     Feed(Box<Update>),
+    Remote(Report),
     Command(Command),
+}
+
+/// 這台與其他電腦的人合在同一座島上。
+#[derive(Default)]
+struct Everyone {
+    here: Snapshot,
+    away: Vec<Agent>,
+}
+
+impl Everyone {
+    fn together(&self) -> Snapshot {
+        Snapshot { online: self.here.online, agents: self.here.agents.iter().chain(&self.away).cloned().collect() }
+    }
 }
 
 struct App {
@@ -25,6 +41,9 @@ struct App {
     settings: Settings,
     shell: Arc<Shell>,
     tray: Tray,
+    remote: Remote,
+    access: Access,
+    everyone: Everyone,
     inbox: Receiver<Message>,
     clock: f32,
     last: Instant,
@@ -59,6 +78,12 @@ impl App {
             wake.request_repaint();
             alive
         });
+        let (remote_send, wake) = (send.clone(), ctx.clone());
+        let remote = Remote::start(move |report| {
+            // 介面已關閉時收不到也無妨。
+            let _ = remote_send.send(Message::Remote(report));
+            wake.request_repaint();
+        });
         let settings = Settings::load();
         let wake = ctx.clone();
         let tray = Tray::new(&settings, move |command| {
@@ -70,7 +95,7 @@ impl App {
 
         let mut island = Island::default();
         island.hide_when_idle = settings.hide_when_idle;
-        let mut app = Self { island, demo: None, settings, shell, tray, inbox, clock: 0.0, last: Instant::now() };
+        let mut app = Self { island, demo: None, settings, shell, tray, remote, access: Access::Off, everyone: Everyone::default(), inbox, clock: 0.0, last: Instant::now() };
         if std::env::args().any(|a| a == "--demo") {
             app.start_demo();
         }
@@ -81,9 +106,29 @@ impl App {
         while let Ok(message) = self.inbox.try_recv() {
             match message {
                 Message::Feed(update) => match *update {
-                    Update::State(s) => self.island.set_snapshot(s),
+                    Update::State(s) => {
+                        self.everyone.here = s;
+                        self.island.set_snapshot(self.everyone.together());
+                    }
                     Update::Event(e) => self.island.push_event(e),
                 },
+                Message::Remote(report) => match report {
+                    Report::Update(update) => match *update {
+                        Update::State(s) => {
+                            self.everyone.away = s.agents;
+                            self.island.set_snapshot(self.everyone.together());
+                        }
+                        Update::Event(e) => self.island.push_event(e),
+                    },
+                    Report::Access(access) => {
+                        self.access = access;
+                        self.tray.sync_remote(access);
+                    }
+                },
+                Message::Command(Command::Remote) => {
+                    if self.access == Access::On { self.remote.forget() } else { self.remote.connect() }
+                    self.tray.sync_remote(self.access);
+                }
                 Message::Command(Command::Sound) => {
                     self.settings.sound = !self.settings.sound;
                     self.settings.save();

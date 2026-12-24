@@ -36,7 +36,7 @@ pub fn watch(send: impl Fn(Update) -> bool + Send + 'static) {
             let mut last: Option<Snapshot> = None;
             loop {
                 let mut updates = Vec::new();
-                if !server_alive() {
+                if server().is_none() {
                     feed = None;
                     updates.push(Update::State(Snapshot::default()));
                 } else {
@@ -71,13 +71,13 @@ pub fn watch(send: impl Fn(Update) -> bool + Send + 'static) {
         .expect("無法建立監看執行緒");
 }
 
+/// 執行中的 T3 伺服器位址。
 /// T3 被強制結束時，資料庫裡會留著「執行中」的殘影，所以要確認伺服器真的活著。
-fn server_alive() -> bool {
-    let read = || -> Option<u32> {
-        let text = std::fs::read_to_string(data_dir().join("server-runtime.json")).ok()?;
-        serde_json::from_str::<Value>(&text).ok()?["pid"].as_u64().map(|p| p as u32)
-    };
-    read().is_some_and(crate::win::process_alive)
+pub fn server() -> Option<String> {
+    let text = std::fs::read_to_string(data_dir().join("server-runtime.json")).ok()?;
+    let info: Value = serde_json::from_str(&text).ok()?;
+    let alive = info["pid"].as_u64().is_some_and(|pid| crate::win::process_alive(pid as u32));
+    alive.then(|| info["origin"].as_str().unwrap_or_default().to_owned())
 }
 
 const ACTIVE: &str = "('queued','preparing','starting','running','waiting')";
@@ -193,22 +193,7 @@ impl Feed {
         self.add_native_helpers(&mut out)?;
         self.add_waiting_leads(&mut out)?;
         self.add_questions(&mut out)?;
-        // 隊友緊跟在派出它的人後面。
-        let mut ordered: Vec<Entry> = Vec::with_capacity(out.len());
-        let ids: HashSet<String> = out.iter().map(|e| e.agent.who.id.clone()).collect();
-        let (mut roots, mut helpers): (Vec<_>, Vec<_>) =
-            out.into_iter().partition(|e| e.agent.who.parent.as_ref().is_none_or(|p| !ids.contains(p)));
-        roots.reverse();
-        while let Some(next) = roots.pop() {
-            let id = next.agent.who.id.clone();
-            ordered.push(next);
-            let (mine, rest) = helpers.into_iter().partition(|e: &Entry| e.agent.who.parent.as_deref() == Some(&id));
-            helpers = rest;
-            let mut mine: Vec<Entry> = mine;
-            mine.reverse();
-            roots.extend(mine);
-        }
-        Ok(ordered)
+        Ok(family_order(out, |e| &e.agent.who))
     }
 
     /// 提供者自己開的 subagent（例如 Claude 的 Agent 工具）沒有獨立回合，要另外補上。
@@ -539,10 +524,11 @@ impl Feed {
     }
 }
 
-struct Activity {
-    mood: Mood,
-    doing: String,
-    steps: Vec<Step>,
+#[derive(Clone, Debug)]
+pub(crate) struct Activity {
+    pub mood: Mood,
+    pub doing: String,
+    pub steps: Vec<Step>,
 }
 
 impl Default for Activity {
@@ -556,7 +542,7 @@ impl Activity {
     const STEPS: usize = 5;
 
     /// `items` 新的在前。
-    fn of(items: &[Item]) -> Self {
+    pub fn of(items: &[Item]) -> Self {
         let mut out = Self::default();
         // 正在跑的步驟優先；都結束了就是在想下一步。
         let running = items.iter().filter(|i| matches!(i.status.as_str(), "running" | "pending" | "waiting")).find_map(Item::describe);
@@ -578,12 +564,13 @@ impl Activity {
     }
 }
 
-struct Item {
-    kind: String,
-    status: String,
-    tool: Option<String>,
-    input: Option<String>,
-    file: Option<String>,
+/// 對話裡的一個步驟。
+pub(crate) struct Item {
+    pub kind: String,
+    pub status: String,
+    pub tool: Option<String>,
+    pub input: Option<String>,
+    pub file: Option<String>,
 }
 
 impl Item {
@@ -662,7 +649,7 @@ fn file_name(path: &str) -> Option<String> {
     path.rsplit(['/', '\\']).next().filter(|f| !f.is_empty()).map(str::to_owned)
 }
 
-fn question(kind: &str, questions: Option<&str>, detail: Option<&str>) -> Question {
+pub(crate) fn question(kind: &str, questions: Option<&str>, detail: Option<&str>) -> Question {
     let parsed: Value = questions.and_then(|q| serde_json::from_str(q).ok()).unwrap_or(Value::Null);
     if let Some(first) = parsed.as_array().and_then(|q| q.first()) {
         let more = parsed.as_array().map_or(0, |q| q.len() - 1);
@@ -677,6 +664,22 @@ fn question(kind: &str, questions: Option<&str>, detail: Option<&str>) -> Questi
         _ => "想請你同意下一步".into(),
     };
     Question { text, options: vec![] }
+}
+
+/// 隊友緊跟在派出它的人後面，其餘維持原本順序。
+pub(crate) fn family_order<T>(people: Vec<T>, who: impl Fn(&T) -> &Persona) -> Vec<T> {
+    let ids: HashSet<String> = people.iter().map(|p| who(p).id.clone()).collect();
+    let (mut next, mut helpers): (Vec<T>, Vec<T>) = people.into_iter().partition(|p| who(p).parent.as_ref().is_none_or(|id| !ids.contains(id)));
+    next.reverse();
+    let mut out = Vec::with_capacity(ids.len());
+    while let Some(one) = next.pop() {
+        let (mut mine, rest): (Vec<T>, Vec<T>) = helpers.into_iter().partition(|p| who(p).parent.as_ref() == Some(&who(&one).id));
+        helpers = rest;
+        out.push(one);
+        mine.reverse();
+        next.extend(mine);
+    }
+    out
 }
 
 /// 收掉 Markdown 記號與換行，壓成一段好讀的短文。
@@ -720,7 +723,7 @@ fn unlink(line: &str) -> String {
     out + rest
 }
 
-fn millis(at: &str) -> i64 {
+pub(crate) fn millis(at: &str) -> i64 {
     chrono::DateTime::parse_from_rfc3339(at).map_or(0, |t| t.timestamp_millis())
 }
 
