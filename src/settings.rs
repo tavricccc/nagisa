@@ -1,4 +1,5 @@
 //! 使用者偏好，存在 %APPDATA%\t3-island\settings.json。
+use crate::skin::Theme;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -9,6 +10,9 @@ pub struct Settings {
     pub sound: bool,
     /// 沒有人工作時整座島收起來
     pub hide_when_idle: bool,
+    pub theme: Theme,
+    /// 自己調過的主題，換去別的還找得回來
+    pub mine: Option<Theme>,
 }
 
 fn file() -> Option<PathBuf> {
@@ -39,11 +43,12 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::skin::PRESETS;
 
     #[test]
     fn survives_a_round_trip_and_a_broken_file() {
         let path = std::env::temp_dir().join(format!("t3-island-{}", std::process::id())).join("settings.json");
-        let mine = Settings { sound: true, hide_when_idle: true };
+        let mine = Settings { sound: true, hide_when_idle: true, theme: PRESETS[3].1, mine: Some(PRESETS[2].1) };
         mine.write(&path).unwrap();
         assert_eq!(Settings::read(&path), mine);
         std::fs::write(&path, "{ 壞掉").unwrap();

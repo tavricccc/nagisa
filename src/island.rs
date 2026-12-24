@@ -5,6 +5,7 @@ use crate::chara::roster::{self, Figure};
 use crate::mask::Mask;
 use crate::model::*;
 use crate::rim;
+use crate::skin::{Skin, Theme};
 use crate::upstream::anim::{approach, smoothstep, Spring};
 use crate::upstream::fluid::Fluid;
 use crate::upstream::paint::{mix, Card};
@@ -17,12 +18,14 @@ mod panel;
 mod pill;
 mod popup;
 mod stage;
+mod studio;
 mod theatre;
 mod words;
 
 use panel::{Chat, Spot};
 use pill::{Droplet, Line};
 use stage::{Actor, Exit, Look, Stage};
+use studio::Studio;
 use theatre::Member;
 use words::{elapsed, model_name, paragraph, scrim, type_out};
 
@@ -125,6 +128,8 @@ pub enum View {
     Pill,
     Panel,
     Popup,
+    /// 調主題
+    Studio,
 }
 
 /// 使用者在島上做的事，由外殼執行。
@@ -133,6 +138,8 @@ pub enum Action {
     /// 打開這個人的對話
     Open(Persona),
     Chime(Tone),
+    /// 主題換了，要存起來
+    Restyle { theme: Theme, mine: Option<Theme> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +161,14 @@ pub struct Island {
     pub library: Library,
     /// 沒有人工作時整座島收起來
     pub hide_when_idle: bool,
+    theme: Theme,
+    /// 使用者自己調過的主題
+    pub mine: Option<Theme>,
+    /// 目前畫面上的配色；換主題時從 `skin_from` 漸變過去
+    skin: Skin,
+    skin_from: Skin,
+    skin_at: f32,
+    studio: Option<Studio>,
     cast: HashMap<(String, View), Puppet>,
     queue: VecDeque<Popup>,
     popup: Option<Playing>,
@@ -185,6 +200,9 @@ pub struct Island {
     fluid: Fluid,
     cursor: Option<Pos2>,
     clicked: bool,
+    /// 按鍵是否按著、是不是這一刻才按下去
+    down: bool,
+    pressed: bool,
     /// 目前島體的圓角輪廓，立繪貼邊時用來裁切
     frame: Mask,
     actions: Vec<Action>,
@@ -199,6 +217,12 @@ impl Default for Island {
             recent: VecDeque::new(),
             library: Library::default(),
             hide_when_idle: false,
+            theme: Theme::default(),
+            mine: None,
+            skin: Skin::default(),
+            skin_from: Skin::default(),
+            skin_at: f32::NEG_INFINITY,
+            studio: None,
             cast: HashMap::new(),
             queue: VecDeque::new(),
             popup: None,
@@ -224,6 +248,8 @@ impl Default for Island {
             fluid: Fluid::new(),
             cursor: None,
             clicked: false,
+            down: false,
+            pressed: false,
             frame: Mask { rect: Rect::NOTHING, radius: 0.0 },
             actions: Vec::new(),
             t: 0.0,
@@ -237,6 +263,8 @@ impl Default for Island {
 pub struct Pointer {
     pub at: Option<Pos2>,
     pub clicked: bool,
+    /// 按著不放
+    pub down: bool,
     pub scroll: f32,
 }
 
@@ -319,6 +347,12 @@ impl Island {
         self.queue.push_back(Popup::Talk { from, to, kind, text, left: None });
     }
 
+    pub fn set_theme(&mut self, theme: Theme) {
+        (self.skin_from, self.skin_at) = (self.skin, self.t);
+        self.stage.tint = theme.accent.map(Color32::from);
+        self.theme = theme;
+    }
+
     // ---------- 每幀 ----------
 
     /// 推進動畫。回傳這段時間產生的動作。
@@ -329,7 +363,14 @@ impl Island {
         let inside = pointer.at.is_some_and(|p| self.hull().expand2(Vec2::new(4.0, 3.0)).contains(p));
         self.cursor = pointer.at.filter(|_| inside);
         self.clicked = pointer.clicked && inside;
-        self.step_popup(inside);
+        self.pressed = pointer.down && !self.down;
+        self.down = pointer.down;
+        self.skin = Skin::lerp(&self.skin_from, &Skin::of(&self.theme), smoothstep(0.0, 0.35, t - self.skin_at));
+        self.step_studio(inside);
+        // 調主題時提示先等著，不把畫面搶走。
+        if self.studio.is_none() {
+            self.step_popup(inside);
+        }
         self.step_view(inside);
         if self.view == View::Panel && inside {
             self.scroll.target -= pointer.scroll;
@@ -343,9 +384,10 @@ impl Island {
             View::Pill => self.pill_size(),
             View::Panel => self.panel_size(true),
             View::Popup => self.popup_size(),
+            View::Studio => studio::STUDIO,
         };
         (self.w.target, self.h.target) = (size.x, size.y);
-        let hidden = !self.snapshot.online && self.popup.is_none() || self.hide_when_idle && self.view == View::Pill && self.stage.actors.is_empty();
+        let hidden = !self.snapshot.online && self.popup.is_none() && self.studio.is_none() || self.hide_when_idle && self.view == View::Pill && self.stage.actors.is_empty();
         self.shown.target = if hidden { 0.0 } else { 1.0 };
         for s in [&mut self.w, &mut self.h, &mut self.shown, &mut self.scroll] {
             s.step(dt);
@@ -416,7 +458,10 @@ impl Island {
 
     fn step_view(&mut self, inside: bool) {
         let mut next = self.view;
-        if self.popup.is_some() {
+        if self.studio.is_some() {
+            next = View::Studio;
+            self.hover_since = None;
+        } else if self.popup.is_some() {
             next = View::Popup;
             self.hover_since = None;
         } else if inside {
@@ -425,7 +470,7 @@ impl Island {
             // 提示剛結束、滑鼠還在原地時也一樣要停一下才展開。
             if self.t - since >= HOVER_DELAY {
                 next = View::Panel;
-            } else if self.view == View::Popup {
+            } else if matches!(self.view, View::Popup | View::Studio) {
                 next = View::Pill;
             }
         } else {
@@ -476,6 +521,7 @@ impl Island {
             || self.fluid.animating()
             || self.cursor.is_some()
             || self.chatting()
+            || self.t - self.skin_at < 0.5
             || self.stage.moving(self.t)
             || self.drops_moving()
             || self.t - self.line.at < 0.6
@@ -561,11 +607,13 @@ impl Island {
         let alarm = matches!(self.popup, Some(Playing { what: Popup::Ask { .. }, .. })) || self.snapshot.agents.iter().any(|a| a.status == Status::Asking);
         let pulse = if alarm { 0.5 + 0.5 * (self.t * 4.0).sin() } else { 0.0 };
         let glow = self.fluid.tint_color(0.0);
+        let skin = self.skin;
         let shade = |x: f32, y: f32| {
             let over = self.fluid.compose(x - rect.left(), y - rect.top(), rect.width(), rect.height(), open);
             let v = ((y - rect.top()) / rect.height()).clamp(0.0, 1.0);
-            let base = mix(Color32::from_rgb(9, 9, 12), Color32::from_rgb(19, 19, 25), v * open);
-            let tinted = mix(base, Color32::from_rgb(over.r(), over.g(), over.b()), 0.34 * open);
+            let base = mix(skin.base, skin.raised, v * open);
+            // 淺色主題不疊深色玻璃，否則整片發灰。
+            let tinted = if skin.light() { base } else { mix(base, Color32::from_rgb(over.r(), over.g(), over.b()), 0.30 * open) };
             mix(tinted, glow, v * v * (0.10 * open + 0.16 * pulse))
         };
         let mesh = shape::shade_mesh(rect, shape::sections(rect, flare, flare_h, radius), feather, &shade);
@@ -581,7 +629,7 @@ impl Island {
         self.paint_drops(ui);
         let colors = if alarm { vec![theme::YELLOW, mix(theme::YELLOW, Color32::WHITE, 0.4)] } else { self.rim_colors() };
         let outline = shape::outline(rect, flare, flare_h, radius);
-        rim::draw(ui.painter(), &outline, &colors, self.t, (0.55 + 0.45 * open) * self.shown.pos.clamp(0.0, 1.0));
+        rim::draw(ui.painter(), &outline, &colors, self.t, if self.theme.glow { 0.55 + 0.45 * open } else { 0.0 } * self.shown.pos.clamp(0.0, 1.0));
         self.cast_cleanup();
     }
 
@@ -590,14 +638,16 @@ impl Island {
             View::Pill => self.pill_size(),
             View::Panel => self.panel_size(false),
             View::Popup => self.popup_size(),
+            View::Studio => studio::STUDIO,
         };
         let origin = Pos2::new(rect.center().x - size.x / 2.0, rect.top());
-        let mut card = Card::new(ui, origin, clip).faded(opacity);
+        let mut card = Card::new(ui, origin, clip, self.skin).faded(opacity);
         card.live = live && opacity > 0.6;
         match view {
             View::Pill => self.paint_pill(&card),
             View::Panel => self.paint_panel(&card),
             View::Popup => self.paint_popup(&card),
+            View::Studio => self.paint_studio(&card),
         }
     }
 

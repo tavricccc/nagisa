@@ -12,6 +12,7 @@ pub mod remote;
 pub mod rim;
 pub mod settings;
 pub mod shell;
+pub mod skin;
 pub mod tray;
 pub mod upstream;
 pub mod win;

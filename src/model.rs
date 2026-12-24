@@ -45,6 +45,19 @@ pub struct Step {
     pub times: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    Done,
+    Doing,
+    Waiting,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Todo {
+    pub text: String,
+    pub state: Progress,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Agent {
     pub who: Persona,
@@ -55,10 +68,8 @@ pub struct Agent {
     pub doing: String,
     /// 開工時間（Unix 毫秒）
     pub since: i64,
-    /// 待辦清單進度（完成, 全部）
-    pub plan: Option<(u32, u32)>,
-    /// 待辦清單裡正在進行的那一項
-    pub todo: Option<String>,
+    /// 她自己列的待辦清單
+    pub todos: Vec<Todo>,
     /// 最近的步驟，新的在前
     pub steps: Vec<Step>,
     pub question: Option<Question>,

@@ -96,13 +96,13 @@ impl Island {
             a.spot.target = f32::from(speaker == Some(i));
         }
         let (text, color) = match speaker.map(|i| &self.stage.actors[i]) {
-            Some(a) if a.exit.is_some_and(|e| e.failed == Some(false)) => ("完成了".to_owned(), theme::GREEN),
-            Some(a) if a.asking() => (a.agent.doing.clone(), theme::YELLOW),
+            Some(a) if a.exit.is_some_and(|e| e.failed == Some(false)) => ("完成了".to_owned(), self.skin.green),
+            Some(a) if a.asking() => (a.agent.doing.clone(), self.skin.yellow),
             Some(a) => (a.agent.doing.clone(), Color32::PLACEHOLDER),
-            None => (String::new(), Color32::WHITE),
+            None => (String::new(), self.skin.text),
         };
         let accent = speaker.map(|i| self.stage.actors[i].agent.who.clone()).map_or(Color32::WHITE, |who| self.stage.look(&who).accent);
-        self.line.color = if color == Color32::PLACEHOLDER { mix(accent, Color32::WHITE, 0.62) } else { color };
+        self.line.color = if color == Color32::PLACEHOLDER { self.skin.soft(mix(accent, self.skin.text, 0.3)) } else { color };
         if text != self.line.now {
             self.line.before = std::mem::replace(&mut self.line.now, text);
             self.line.at = self.t;
@@ -207,7 +207,7 @@ impl Island {
     /// 水滴的身體與水橋；畫在主膠囊之前，看起來才像從裡面擠出來。
     pub(super) fn paint_drop_bodies(&self, painter: &egui::Painter, feather: f32) {
         let rects = self.drop_rects();
-        let body = Color32::from_rgb(9, 9, 12);
+        let body = self.skin.base;
         for (_, r, _) in &rects {
             shape::shadow(painter, *r, 6.0, 8.0, r.height() * 0.5, 0.55);
         }
@@ -225,14 +225,14 @@ impl Island {
             let key = self.drops[i].key.clone();
             let clear = smoothstep(0.45, 0.95, self.drops[i].split.pos);
             let Some(group) = self.drop_group(&key).filter(|_| clear > 0.01) else { continue };
-            let c = Card::new(ui, r.min, r).faded(clear);
+            let c = Card::new(ui, r.min, r, self.skin).faded(clear);
             let (end, seats, hidden) = seats(&self.stage.actors, group, DROP_MAX);
             let y = PILL_H / 2.0 - 1.0;
             self.paint_seats(&c, &seats, y);
             let mut x = end;
             let more = hidden + if self.is_last(&key) { self.crowd() } else { 0 };
             if more > 0 {
-                c.centered_text(x + 5.0, y, &format!("+{more}"), 11.0, W::Semibold, theme::GRAY, H::Left);
+                c.centered_text(x + 5.0, y, &format!("+{more}"), 11.0, W::Semibold, c.skin.gray, H::Left);
                 x += 20.0;
             }
             if let Some((index, at)) = self.voice(&key).filter(|_| self.talking.as_deref() == Some(&key)) {
@@ -241,7 +241,7 @@ impl Island {
                 let age = self.t - at;
                 let show = smoothstep(0.1, 0.4, age) * smoothstep(SPEAK, SPEAK - 0.35, age);
                 let text = c.fit(&self.stage.actors[index].agent.doing, 11.5, W::Semibold, 134.0);
-                c.faded(show).centered_text(x + 8.0, y + (1.0 - show) * 4.0, &text, 11.5, W::Semibold, mix(accent, Color32::WHITE, 0.6), H::Left);
+                c.faded(show).centered_text(x + 8.0, y + (1.0 - show) * 4.0, &text, 11.5, W::Semibold, c.skin.soft(accent), H::Left);
             }
         }
     }
@@ -258,7 +258,7 @@ impl Island {
         for (i, seat) in seats.iter().enumerate() {
             let actor = &self.stage.actors[seat.index];
             let (agent, mood, exit) = (actor.agent.clone(), actor.mood(), actor.exit);
-            let (progress, spot, changed, helper, solo) = (actor.progress.pos, actor.spot.pos, actor.changed, actor.helper, seats.len() < 2);
+            let (spot, changed, helper, solo) = (actor.spot.pos, actor.changed, actor.helper, seats.len() < 2);
             let (x, r) = (seat.x, seat.r);
             if r < 1.5 {
                 continue;
@@ -274,7 +274,7 @@ impl Island {
             let r = r * if solo { 1.0 } else { lerp(0.93, 1.04, spot) };
             let waiting = agent.status == Status::Waiting;
             self.act(&agent.who, View::Pill, mood, c.pos(x, y), |p, lib| {
-                c.circle(x, y, r, mix(accent, Color32::from_rgb(20, 20, 26), 0.62));
+                c.circle(x, y, r, mix(accent, c.skin.base, 0.62));
                 let tint = if waiting { Color32::from_gray(150) } else { Color32::WHITE };
                 p.draw_avatar(&c.painter, lib, c.pos(x, y), r, AVATAR, tint);
             });
@@ -296,14 +296,9 @@ impl Island {
                 }
                 continue;
             }
-            match (&agent.status, agent.plan) {
-                (Status::Asking, _) => c.ring_centered(x, y, ring + 0.6 * (t * 5.0).sin(), 2.0, theme::YELLOW),
-                (Status::Waiting, _) => c.ring_centered(x, y, ring, 1.2, alpha(accent, 0.35)),
-                // 有待辦清單就畫成進度環，沒有就轉圈。
-                (_, Some(_)) => {
-                    c.ring_centered(x, y, ring, 1.6, alpha(accent, 0.25));
-                    c.arc(x, y, ring, -PI / 2.0, -PI / 2.0 + TAU * progress.clamp(0.04, 1.0), 1.8, accent);
-                }
+            match agent.status {
+                Status::Asking => c.ring_centered(x, y, ring + 0.6 * (t * 5.0).sin(), 2.0, c.skin.yellow),
+                Status::Waiting => c.ring_centered(x, y, ring, 1.2, alpha(accent, 0.35)),
                 _ => {
                     let a = t * 3.4 + i as f32;
                     let sweep = 1.5 + 0.7 * (t * 1.7 + i as f32).sin();
@@ -319,10 +314,10 @@ impl Island {
         let Some(group) = self.main_group() else {
             let center = Pos2::new(20.0, 15.5);
             self.act_idle(View::Pill, c.pos(center.x, center.y), |p, lib| {
-                c.circle(center.x, center.y, 12.0, Color32::from_rgb(70, 62, 58));
+                c.circle(center.x, center.y, 12.0, mix(c.skin.base, roster::SLEEPY.theme, 0.28));
                 p.draw_avatar(&c.painter, lib, c.pos(center.x, center.y), 12.0, 12.0, Color32::WHITE);
             });
-            emote::draw(c, 45.0, 17.0, Mood::Sleep, t, theme::WHITE);
+            emote::draw(c, 45.0, 17.0, Mood::Sleep, t, c.skin.text);
             return;
         };
         let (end, seats, hidden) = seats(&self.stage.actors, group, MAIN_MAX);
@@ -330,7 +325,7 @@ impl Island {
         self.paint_seats(c, &seats, y);
         let mut x = end + 10.0;
         if hidden > 0 {
-            c.centered_text(x - 3.0, y, &format!("+{hidden}"), 11.5, W::Semibold, theme::GRAY, H::Left);
+            c.centered_text(x - 3.0, y, &format!("+{hidden}"), 11.5, W::Semibold, c.skin.gray, H::Left);
             x += 24.0;
         }
         let line = &self.line;

@@ -15,7 +15,7 @@ pub fn draw(c: &Card, x: f32, y: f32, mood: Mood, t: f32, tint: Color32) {
             let k = (t * 0.32 + i as f32 / 3.0).fract();
             let fade = (k * PI).sin();
             let (dx, dy) = (k * 10.0 + 3.0 * (k * TAU).sin(), 12.0 - k * 26.0);
-            c.text(x + dx - 6.0, y + dy, "z", 9.0 + k * 6.0, W::Bold, alpha(theme::WHITE, fade * 0.9), H::Center);
+            c.text(x + dx - 6.0, y + dy, "z", 9.0 + k * 6.0, W::Bold, alpha(c.skin.text, fade * 0.9), H::Center);
         }
         return;
     }
@@ -41,13 +41,13 @@ pub fn draw(c: &Card, x: f32, y: f32, mood: Mood, t: f32, tint: Color32) {
     let ask = mood == Mood::Ask;
     let bounce = 1.0 + 0.05 * (t * if ask { 7.0 } else { 2.2 }).sin();
     let c = &c.scaled(x, y, bounce);
-    let plate = if ask { theme::YELLOW } else { Color32::from_rgb(250, 249, 255) };
+    let (plate, ink) = if ask { (theme::YELLOW, INK) } else { (c.skin.paper, c.skin.ink) };
     c.poly(&[(x - 7.5, y + 5.0), (x - 1.0, y + 9.0), (x - 11.0, y + 14.0)], plate);
     c.fill(x - 13.0, y - 11.0, 26.0, 22.0, 11.0, plate);
     match mood {
-        Mood::Think => dots(c, x, y, t, INK),
+        Mood::Think => dots(c, x, y, t, ink),
         Mood::Run => {
-            c.path(&[(x - 7.0, y - 4.0), (x - 3.0, y), (x - 7.0, y + 4.0)], 1.9, INK);
+            c.path(&[(x - 7.0, y - 4.0), (x - 3.0, y), (x - 7.0, y + 4.0)], 1.9, ink);
             if (t * 1.6).fract() < 0.6 {
                 c.seg((x, y + 4.0), (x + 6.5, y + 4.0), 1.9, tint);
             }
@@ -58,21 +58,21 @@ pub fn draw(c: &Card, x: f32, y: f32, mood: Mood, t: f32, tint: Color32) {
             let px = lerp(-6.0, 5.0, k);
             c.seg((x - 7.0, y + 5.0), (x + px, y + 5.0), 1.6, tint);
             let (a, b) = ((x + px, y + 4.0 + (k * 40.0).sin() * 0.6), (x + px + 5.0, y - 5.0));
-            c.seg(a, b, 3.0, INK);
+            c.seg(a, b, 3.0, ink);
         }
         Mood::Read => {
             for (i, w) in [11.0, 13.0, 8.0].into_iter().enumerate() {
                 let ly = y - 4.5 + i as f32 * 4.5;
-                c.seg((x - 6.5, ly), (x - 6.5 + w, ly), 1.6, alpha(INK, 0.28));
+                c.seg((x - 6.5, ly), (x - 6.5 + w, ly), 1.6, alpha(ink, 0.28));
                 let k = smoothstep(i as f32 / 3.0, (i as f32 + 1.0) / 3.0, (t * 0.45).fract());
-                c.seg((x - 6.5, ly), (x - 6.5 + w * k + 0.01, ly), 1.6, INK);
+                c.seg((x - 6.5, ly), (x - 6.5 + w * k + 0.01, ly), 1.6, ink);
             }
         }
         Mood::Search => {
             let (sx, sy) = (x - 1.0 + 2.4 * (t * 2.4).cos(), y - 1.0 + 1.8 * (t * 2.4).sin());
             c.circle(sx, sy, 4.6, alpha(tint, 0.3));
-            c.ring(sx, sy, 4.6, 1.8, INK);
-            c.seg((sx + 3.4, sy + 3.4), (sx + 6.6, sy + 6.6), 2.2, INK);
+            c.ring(sx, sy, 4.6, 1.8, ink);
+            c.seg((sx + 3.4, sy + 3.4), (sx + 6.6, sy + 6.6), 2.2, ink);
         }
         Mood::Talk => {
             for i in 0..4 {
@@ -82,19 +82,19 @@ pub fn draw(c: &Card, x: f32, y: f32, mood: Mood, t: f32, tint: Color32) {
             }
         }
         Mood::Delegate => {
-            c.poly(&[(x - 7.0, y - 2.0), (x + 1.0, y - 6.0), (x + 1.0, y + 6.0), (x - 7.0, y + 2.0)], INK);
+            c.poly(&[(x - 7.0, y - 2.0), (x + 1.0, y - 6.0), (x + 1.0, y + 6.0), (x - 7.0, y + 2.0)], ink);
             for i in 0..2 {
                 let k = (t * 1.4 + i as f32 * 0.5).fract();
                 c.arc(x + 1.0, y, 3.5 + k * 6.0, PI * 0.28, PI * 0.72, 1.6, alpha(tint, 1.0 - k));
             }
         }
         Mood::Wait => {
-            c.ring(x, y, 6.6, 1.7, INK);
-            c.seg((x, y), (x, y - 4.2), 1.6, INK);
+            c.ring(x, y, 6.6, 1.7, ink);
+            c.seg((x, y), (x, y - 4.2), 1.6, ink);
             let a = t * 1.3;
             c.seg((x, y), (x + 3.6 * a.cos(), y + 3.6 * a.sin()), 1.6, tint);
         }
-        Mood::Ask => c.centered_text(x, y, "?", 17.0, W::Bold, INK, H::Center),
+        Mood::Ask => c.centered_text(x, y, "?", 17.0, W::Bold, ink, H::Center),
         _ => {}
     }
 }
@@ -189,7 +189,7 @@ pub fn burst(c: &Card, x: f32, y: f32, k: f32, kind: crate::model::TalkKind) {
     }
     let out = ease_out_cubic(k);
     let fade = 1.0 - smoothstep(0.45, 1.0, k);
-    c.ring_centered(x, y, 16.0 + 44.0 * out, 2.4 * (1.0 - k) + 0.1, alpha(Color32::WHITE, 0.6 * (1.0 - k)));
+    c.ring_centered(x, y, 16.0 + 44.0 * out, 2.4 * (1.0 - k) + 0.1, alpha(c.skin.text, 0.6 * (1.0 - k)));
     for i in 0..9 {
         let a = i as f32 / 9.0 * TAU + 0.4;
         let far = 0.75 + 0.5 * hash01(i as u64 + 3);

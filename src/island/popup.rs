@@ -27,7 +27,7 @@ impl Island {
         let click = c.live && self.clicked;
         let target = match &playing.what {
             Popup::Done { who, text, failed, took } => {
-                let (label, color, mood) = if *failed { ("出錯了", theme::RED, Mood::Fail) } else { ("完成了", theme::GREEN, Mood::Done) };
+                let (label, color, mood) = if *failed { ("出錯了", c.skin.red, Mood::Fail) } else { ("完成了", c.skin.green, Mood::Done) };
                 self.paint_alert(c, &playing.what, who, label, took.as_deref(), color, mood, since);
                 let text = if text.is_empty() { "點這裡回到對話" } else { text };
                 paragraph(c, TEXT_X, 91.0, text, TEXT_W, 4, since);
@@ -38,7 +38,7 @@ impl Island {
                 who
             }
             Popup::Ask { who, question } => {
-                self.paint_alert(c, &playing.what, who, "想問你", None, theme::YELLOW, Mood::Ask, since);
+                self.paint_alert(c, &playing.what, who, "想問你", None, c.skin.yellow, Mood::Ask, since);
                 paragraph(c, TEXT_X, 91.0, &question.text, TEXT_W, 4, since);
                 self.paint_options(c, &question.options, since);
                 who
@@ -84,9 +84,9 @@ impl Island {
         facts.extend(took.map(|t| format!("花了 {t}")));
         facts.extend(who.home.as_ref().map(|h| h.name.clone()));
         let facts = text.fit(&facts.join("・"), 11.0, W::Regular, ALERT.x - 24.0 - end - 10.0);
-        text.text(end + 10.0, 40.0, &facts, 11.0, W::Regular, theme::DIM, H::Left);
+        text.text(end + 10.0, 40.0, &facts, 11.0, W::Regular, c.skin.dim, H::Left);
         let title = text.fit(&who.title, 16.0, W::Bold, TEXT_W);
-        text.text(TEXT_X, 63.0, &title, 16.0, W::Bold, theme::WHITE, H::Left);
+        text.text(TEXT_X, 63.0, &title, 16.0, W::Bold, c.skin.text, H::Left);
     }
 
     fn alert_height(&self, what: &Popup) -> f32 {
@@ -107,11 +107,11 @@ impl Island {
             let k = ease_out_back((since - 0.45 - i as f32 * 0.09) / 0.35);
             let c = &c.faded(k * 1.5).scaled(x + w / 2.0, y + 12.0, 0.6 + 0.4 * k);
             if i > 0 && w > room - keep {
-                c.centered_text(x + 2.0, y + 12.0, &format!("+{rest}"), 11.0, W::Regular, theme::GRAY, H::Left);
+                c.centered_text(x + 2.0, y + 12.0, &format!("+{rest}"), 11.0, W::Regular, c.skin.gray, H::Left);
                 break;
             }
             c.fill(x, y, w, 24.0, 12.0, alpha(theme::YELLOW, 0.16));
-            c.centered_text(x + w / 2.0, y + 12.0, &text, 11.5, W::Regular, mix(theme::YELLOW, Color32::WHITE, 0.5), H::Center);
+            c.centered_text(x + w / 2.0, y + 12.0, &text, 11.5, W::Regular, c.skin.soft(theme::YELLOW), H::Center);
             x += w + 6.0;
         }
     }

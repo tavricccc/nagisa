@@ -42,7 +42,7 @@ pub(super) fn model_name(model: &str) -> String {
 pub(super) fn paragraph(c: &Card, x: f32, y: f32, text: &str, w: f32, lines: usize, since: f32) {
     for (i, line) in c.wrap(text, 12.5, W::Regular, w, lines).iter().enumerate() {
         let k = smoothstep(0.0, 0.3, since - 0.28 - i as f32 * 0.08);
-        c.faded(k).text(x, y + i as f32 * 18.5 + (1.0 - k) * 7.0, line, 12.5, W::Regular, Color32::from_rgb(206, 206, 216), H::Left);
+        c.faded(k).text(x, y + i as f32 * 18.5 + (1.0 - k) * 7.0, line, 12.5, W::Regular, c.skin.body, H::Left);
     }
 }
 

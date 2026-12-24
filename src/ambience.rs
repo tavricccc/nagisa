@@ -2,7 +2,7 @@
 use crate::chara::puppet::Mood;
 use crate::upstream::anim::{hash01, lerp, smoothstep};
 use crate::upstream::paint::{alpha, mix, Card, H};
-use crate::upstream::theme::{self, W};
+use crate::upstream::theme::W;
 use eframe::egui::{Color32, Mesh, Rect};
 use std::f32::consts::{PI, TAU};
 
@@ -10,7 +10,9 @@ use std::f32::consts::{PI, TAU};
 pub fn draw(c: &Card, area: Rect, focus: (f32, f32), mood: Mood, t: f32, color: Color32, seed: u64) {
     let (x, y, w, h) = (area.left(), area.top(), area.width(), area.height());
     let c = &c.clipped(x, y, w, h);
-    let light = mix(color, Color32::WHITE, 0.45);
+    let light = mix(color, c.skin.text, 0.45);
+    // 光暈一定要比底色亮，淺色主題才不會像污漬
+    let shine = mix(color, Color32::WHITE, 0.45);
     let r = |i: u64, k: u64| hash01(seed ^ (i * 101 + k));
     // 由下往上飄的一群東西：位置與淡入淡出
     let float = |i: u64, speed: f32| {
@@ -22,7 +24,7 @@ pub fn draw(c: &Card, area: Rect, focus: (f32, f32), mood: Mood, t: f32, color: 
         Mood::Think | Mood::Read | Mood::Listen => {
             for i in 0..9 {
                 let (px, py, fade) = float(i, 0.09);
-                c.glow(px, py, 5.0 + 7.0 * r(i, 5), alpha(light, 0.42 * fade));
+                c.glow(px, py, 5.0 + 7.0 * r(i, 5), alpha(shine, 0.42 * fade));
             }
         }
         // 終端機輸出不斷往上捲
@@ -50,7 +52,7 @@ pub fn draw(c: &Card, area: Rect, focus: (f32, f32), mood: Mood, t: f32, color: 
                 let fade = smoothstep(ROWS as f32, ROWS as f32 - 3.0, age);
                 c.seg((x + 12.0, py), (x + 12.0 + len, py), 2.6, alpha(light, 0.24 * fade));
                 if age < 1.0 {
-                    c.glow(x + 12.0 + len, py, 9.0, alpha(light, 0.85));
+                    c.glow(x + 12.0 + len, py, 9.0, alpha(shine, 0.85));
                 }
             }
         }
@@ -86,7 +88,7 @@ pub fn draw(c: &Card, area: Rect, focus: (f32, f32), mood: Mood, t: f32, color: 
         Mood::Ask => {
             for i in 0..6 {
                 let (px, py, fade) = float(i, 0.16);
-                c.text(px, py, "?", 12.0 + 12.0 * r(i, 5), W::Bold, alpha(theme::YELLOW, 0.42 * fade), H::Center);
+                c.text(px, py, "?", 12.0 + 12.0 * r(i, 5), W::Bold, alpha(c.skin.yellow, 0.42 * fade), H::Center);
             }
         }
         Mood::Done => {
@@ -105,7 +107,7 @@ pub fn draw(c: &Card, area: Rect, focus: (f32, f32), mood: Mood, t: f32, color: 
         Mood::Sleep => {
             for i in 0..12 {
                 let twinkle = 0.5 + 0.5 * (t * (0.6 + r(i, 1)) + r(i, 2) * TAU).sin();
-                crate::emote::star(c, x + w * r(i, 3), y + h * 0.75 * r(i, 4), 1.6 + 2.2 * r(i, 5), alpha(Color32::from_rgb(226, 230, 255), 0.75 * twinkle));
+                crate::emote::star(c, x + w * r(i, 3), y + h * 0.75 * r(i, 4), 1.6 + 2.2 * r(i, 5), alpha(mix(c.skin.text, color, 0.15), 0.75 * twinkle));
             }
         }
     }

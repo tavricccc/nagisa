@@ -12,6 +12,8 @@ pub enum Command {
     Sound,
     HideWhenIdle,
     Autostart,
+    /// 開啟調主題的畫面
+    Theme,
     /// 顯示（或不再顯示）其他電腦
     Remote,
     Demo,
@@ -19,13 +21,14 @@ pub enum Command {
 }
 
 impl Command {
-    const ALL: [Command; 6] = [Command::Sound, Command::HideWhenIdle, Command::Autostart, Command::Remote, Command::Demo, Command::Quit];
+    const ALL: [Command; 7] = [Command::Sound, Command::HideWhenIdle, Command::Autostart, Command::Theme, Command::Remote, Command::Demo, Command::Quit];
 
     fn id(self) -> &'static str {
         match self {
             Command::Sound => "sound",
             Command::HideWhenIdle => "hide",
             Command::Autostart => "autostart",
+            Command::Theme => "theme",
             Command::Remote => "remote",
             Command::Demo => "demo",
             Command::Quit => "quit",
@@ -46,6 +49,8 @@ impl Tray {
         let remote = CheckMenuItem::with_id(Command::Remote.id(), REMOTE, true, false, None);
         let menu = Menu::new();
         menu.append_items(&[
+            &MenuItem::with_id(Command::Theme.id(), "主題", true, None),
+            &PredefinedMenuItem::separator(),
             &CheckMenuItem::with_id(Command::Sound.id(), "提示音", true, settings.sound, None),
             &CheckMenuItem::with_id(Command::HideWhenIdle.id(), "沒有工作時隱藏", true, settings.hide_when_idle, None),
             &autostart,

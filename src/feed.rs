@@ -83,9 +83,6 @@ pub fn server() -> Option<String> {
 const ACTIVE: &str = "('queued','preparing','starting','running','waiting')";
 const T: &str = "orchestration_v2_projection_";
 
-/// 待辦清單：（完成, 全部）與正在進行的那一項。
-type Todo = ((u32, u32), Option<String>);
-
 pub struct Feed {
     db: Connection,
     version: Option<i64>,
@@ -184,8 +181,8 @@ impl Feed {
             who.driver = driver;
             who.model = model.unwrap_or(who.model);
             let Activity { mood, doing, steps } = self.activity("run_id", &run)?;
-            let (plan, todo) = self.plan(&run)?.unzip();
-            let agent = Agent { who, project, status: Status::Working, mood, doing, since: millis(&at), plan, todo: todo.flatten(), steps, question: None };
+            let todos = self.todos(&run)?;
+            let agent = Agent { who, project, status: Status::Working, mood, doing, since: millis(&at), todos, steps, question: None };
             // 同一對話有多個回合時，以最新的為準。
             out.retain(|e| e.agent.who.id != thread);
             out.push(Entry { agent, run });
@@ -216,7 +213,7 @@ impl Feed {
             let Activity { mood, doing, steps } = self.activity("thread_id", &id)?;
             let who = Persona { id, title: tidy(&title, 60), model: model.unwrap_or(lead.model), driver, parent: Some(parent), home: None };
             let since = at.as_deref().map_or(0, millis);
-            out.push(Entry { agent: Agent { who, project, status: Status::Working, mood, doing, since, plan: None, todo: None, steps, question: None }, run: String::new() });
+            out.push(Entry { agent: Agent { who, project, status: Status::Working, mood, doing, since, todos: Vec::new(), steps, question: None }, run: String::new() });
         }
         Ok(())
     }
@@ -238,7 +235,7 @@ impl Feed {
                 None => Activity::default(),
             };
             let doing = "等隊友回報".into();
-            let agent = Agent { who, project, status: Status::Waiting, mood: Mood::Wait, doing, since, plan: None, todo: None, steps, question: None };
+            let agent = Agent { who, project, status: Status::Waiting, mood: Mood::Wait, doing, since, todos: Vec::new(), steps, question: None };
             out.push(Entry { agent, run: String::new() });
         }
         Ok(())
@@ -274,8 +271,7 @@ impl Feed {
                         mood: Mood::Ask,
                         doing: String::new(),
                         since: millis(&at),
-                        plan: None,
-                        todo: None,
+                        todos: Vec::new(),
                         steps: Vec::new(),
                         question: None,
                     };
@@ -339,17 +335,14 @@ impl Feed {
         Ok(Activity::of(&items))
     }
 
-    fn plan(&self, run: &str) -> rusqlite::Result<Option<Todo>> {
+    fn todos(&self, run: &str) -> rusqlite::Result<Vec<Todo>> {
         let steps: Option<Option<String>> = self
             .db
             .prepare_cached(&format!("SELECT json_extract(payload_json,'$.steps') FROM {T}plans WHERE run_id=?1 AND kind='todo_list' ORDER BY rowid DESC LIMIT 1"))?
             .query_row([run], |r| r.get(0))
             .optional()?;
-        let Some(Value::Array(steps)) = steps.flatten().and_then(|s| serde_json::from_str(&s).ok()) else { return Ok(None) };
-        let done = steps.iter().filter(|s| s["status"] == "completed").count() as u32;
-        let current = steps.iter().find(|s| s["status"] == "running").or_else(|| steps.iter().find(|s| s["status"] == "pending"));
-        let current = current.and_then(|s| s["text"].as_str()).map(|t| tidy(t, 60));
-        Ok((!steps.is_empty()).then_some(((done, steps.len() as u32), current)))
+        let steps: Vec<Value> = steps.flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        Ok(steps.iter().filter_map(|s| Some(todo(s["status"].as_str()?, s["text"].as_str()?))).collect())
     }
 
     // ---------- 前後差異 → 事件 ----------
@@ -664,6 +657,15 @@ pub(crate) fn question(kind: &str, questions: Option<&str>, detail: Option<&str>
         _ => "想請你同意下一步".into(),
     };
     Question { text, options: vec![] }
+}
+
+pub(crate) fn todo(status: &str, text: &str) -> Todo {
+    let state = match status {
+        "completed" => Progress::Done,
+        "running" => Progress::Doing,
+        _ => Progress::Waiting,
+    };
+    Todo { text: tidy(text, 60), state }
 }
 
 /// 隊友緊跟在派出它的人後面，其餘維持原本順序。

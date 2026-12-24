@@ -12,8 +12,7 @@ fn agent(id: &str, question: Option<&str>) -> Agent {
         mood: Mood::Run,
         doing: "執行 cargo".into(),
         since: 1,
-        plan: None,
-        todo: None,
+        todos: vec![],
         steps: vec![],
         question: question.map(|q| Question { text: q.into(), options: vec![] }),
     }
@@ -227,4 +226,62 @@ fn talk_between_people_on_the_open_panel_plays_right_there() {
     assert!(i.stage.find("x").is_some(), "話說完才下台");
     run(&mut i, &mut t, 3.0, TOP);
     assert!(i.stage.find("x").is_none());
+}
+
+/// 連同繪製一起跑，按鈕與色盤的判定都在繪製時發生。
+fn play(island: &mut Island, clock: &mut f32, frames: usize, pointer: Pointer) -> Vec<Action> {
+    let ctx = egui::Context::default();
+    theme::load_fonts(&ctx);
+    let mut out = vec![];
+    for _ in 0..frames {
+        *clock += 1.0 / 60.0;
+        out.extend(island.step(*clock, 1.0 / 60.0, pointer));
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| island.paint(ui));
+        });
+    }
+    out
+}
+
+#[test]
+fn the_theme_follows_the_drag_and_is_saved_on_release() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_snapshot(state(vec![agent("a", None)]));
+    i.open_studio();
+    // 調主題時不被提示打斷
+    i.push_event(Event::Finished { who: who("b", "gpt", None), text: "好".into(), failed: false });
+    play(&mut i, &mut t, 60, Pointer::default());
+    assert_eq!(i.view(), View::Studio);
+    let origin = i.rect().min;
+    let at = |x: f32, y: f32| Pointer { at: Some(origin + Vec2::new(x, y)), ..Default::default() };
+
+    // 按住底色盤靠上緣的地方：變成淺色
+    let before = i.theme;
+    let held = play(&mut i, &mut t, 5, Pointer { down: true, ..at(260.0, 112.0) });
+    assert!(i.skin.light() && i.theme != before && held.is_empty());
+    // 拖出色盤外仍跟著走
+    play(&mut i, &mut t, 5, Pointer { down: true, ..at(260.0, 200.0) });
+    assert!(!i.skin.light());
+    let mine = i.theme;
+    let saved = play(&mut i, &mut t, 3, at(260.0, 200.0));
+    assert_eq!(saved, vec![Action::Restyle { theme: mine, mine: Some(mine) }]);
+
+    // 換成現成的，自己調的那份還在
+    play(&mut i, &mut t, 1, Pointer { clicked: true, ..at(195.0, 32.0) });
+    let saved = play(&mut i, &mut t, 1, at(195.0, 32.0));
+    assert_eq!(saved, vec![Action::Restyle { theme: Theme::default(), mine: Some(mine) }]);
+
+    // 按完成：收起來，剛才等著的提示才出現
+    play(&mut i, &mut t, 1, Pointer { clicked: true, ..at(526.0, 202.0) });
+    play(&mut i, &mut t, 10, Pointer::default());
+    assert_eq!(i.view(), View::Popup);
+}
+
+#[test]
+fn the_todo_list_points_at_the_step_in_progress() {
+    let list = |states: &[Progress]| states.iter().map(|s| Todo { text: String::new(), state: *s }).collect::<Vec<_>>();
+    use Progress::*;
+    assert_eq!(stage::focus(&list(&[Done, Doing, Waiting])), 1);
+    assert_eq!(stage::focus(&list(&[Done, Waiting])), 1, "沒有正在做的就看下一項");
+    assert_eq!(stage::focus(&list(&[Done, Done])), 2);
 }

@@ -205,7 +205,7 @@ fn recent_steps_and_current_todo_are_listed() {
     let a = &lab.poll().0[0];
     let list: Vec<_> = a.steps.iter().map(|s| (s.text.as_str(), s.times)).collect();
     assert_eq!(list, [("執行 cargo", 1), ("改 main.rs", 2), ("讀 main.rs", 1)]);
-    assert_eq!((a.plan, a.todo.as_deref()), (Some((1, 3)), Some("跑測試")));
+    assert_eq!(a.todos.iter().map(|t| (t.text.as_str(), t.state)).collect::<Vec<_>>(), [("讀程式", Progress::Done), ("跑測試", Progress::Doing), ("交件", Progress::Waiting)]);
 }
 
 #[test]

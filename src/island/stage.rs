@@ -30,7 +30,8 @@ pub(super) struct Actor {
     pub presence: Spring,
     /// 面板上展開看細節的程度
     pub open: Spring,
-    pub progress: Spring,
+    /// 待辦清單捲到第幾項
+    pub focus: Spring,
     /// 膠囊上輪到她被播報的程度
     pub spot: Spring,
     /// 上次換動作的時間與換之前的說明
@@ -43,14 +44,14 @@ pub(super) struct Actor {
 
 impl Actor {
     fn new(agent: Agent, t: f32) -> Self {
-        let done = share(agent.plan);
+        let at = focus(&agent.todos) as f32;
         Self {
             agent,
             helper: false,
             level: 0,
             presence: Spring::new(0.0, 210.0, 0.78),
             open: Spring::new(0.0, 230.0, 0.86),
-            progress: Spring::new(done, 90.0, 0.8),
+            focus: Spring::new(at, 120.0, 0.85),
             spot: Spring::new(0.0, 160.0, 0.9),
             changed: t,
             before: String::new(),
@@ -64,12 +65,11 @@ impl Actor {
             self.before = std::mem::take(&mut self.agent.doing);
             self.changed = t;
         }
-        if let (Some((was, _)), Some((now, _))) = (self.agent.plan, agent.plan) {
-            if now > was {
-                self.ticked = t;
-            }
+        let (was, now) = (focus(&self.agent.todos), focus(&agent.todos));
+        if now > was && was > 0 || now == was + 1 {
+            self.ticked = t;
         }
-        self.progress.target = share(agent.plan);
+        self.focus.target = now as f32;
         self.agent = agent;
         self.exit = None;
     }
@@ -97,8 +97,10 @@ impl Actor {
     }
 }
 
-fn share(plan: Option<(u32, u32)>) -> f32 {
-    plan.map_or(0.0, |(done, all)| done as f32 / all.max(1) as f32)
+/// 目前做到第幾項：正在做的那項，沒有就是第一個還沒完成的。
+pub(super) fn focus(todos: &[Todo]) -> usize {
+    let at = |want: fn(Progress) -> bool| todos.iter().position(|t| want(t.state));
+    at(|s| s == Progress::Doing).or_else(|| at(|s| s != Progress::Done)).unwrap_or(todos.len())
 }
 
 #[derive(Default)]
@@ -106,6 +108,8 @@ pub(super) struct Stage {
     pub actors: Vec<Actor>,
     /// 誰是第幾位分身；對話結束後仍記得，同一個人不會中途換裝。
     looks: HashMap<String, (&'static str, u8)>,
+    /// 主題指定的主色，取代每個人自己的代表色
+    pub tint: Option<Color32>,
 }
 
 impl Stage {
@@ -167,7 +171,7 @@ impl Stage {
             if a.exit.is_some() {
                 a.open.target = 0.0;
             }
-            for s in [&mut a.presence, &mut a.open, &mut a.progress, &mut a.spot] {
+            for s in [&mut a.presence, &mut a.open, &mut a.focus, &mut a.spot] {
                 s.step(dt);
             }
         }
@@ -177,7 +181,7 @@ impl Stage {
     /// 還有動畫沒跑完，需要每一幀都畫。
     pub fn moving(&self, t: f32) -> bool {
         self.actors.iter().any(|a| {
-            a.exit.is_some() || t - a.changed < 0.8 || t - a.ticked < 1.0 || [&a.presence, &a.progress, &a.spot].iter().any(|s| !s.settled(1.0))
+            a.exit.is_some() || t - a.changed < 0.8 || t - a.ticked < 1.0 || [&a.presence, &a.focus, &a.spot].iter().any(|s| !s.settled(1.0))
         })
     }
 
@@ -194,7 +198,7 @@ impl Stage {
                 free
             }
         };
-        Look { figure, variant, accent: charm::accent(figure.theme, variant) }
+        Look { figure, variant, accent: self.tint.unwrap_or_else(|| charm::accent(figure.theme, variant)) }
     }
 
     /// 一位主導者與她的隊友為一組，回傳在 `actors` 裡的範圍。

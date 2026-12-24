@@ -3,6 +3,7 @@
 use super::*;
 use crate::ambience;
 use crate::emote;
+use crate::skin::legible;
 use crate::upstream::anim::{ease_in_out, ease_out_back, ease_out_cubic, lerp};
 use crate::upstream::paint::{alpha, check, H};
 use crate::upstream::theme::W;
@@ -11,10 +12,14 @@ use std::f32::consts::{PI, TAU};
 const CARD_W: f32 = 138.0;
 const CARD_H: f32 = 200.0;
 const HELPER_W: f32 = 120.0;
-const HELPER_H: f32 = 178.0;
 /// 卡片攤開後多出來的寬度
-const DETAIL_W: f32 = 188.0;
+const DETAIL_W: f32 = 204.0;
 const GAP: f32 = 8.0;
+/// 同一組人站在同一塊底座上：底座比卡片大一圈，和別組離遠一點
+const TRAY: f32 = 6.0;
+const TRAY_GAP: f32 = 20.0;
+/// 清單一行的高度
+const ROW: f32 = 23.0;
 const PAD: f32 = 14.0;
 /// 頭可以探出卡面上緣的高度
 const PEEK: f32 = 14.0;
@@ -59,10 +64,9 @@ struct Tile {
     before: String,
     changed: f32,
     clock: String,
-    plan: Option<(u32, u32)>,
-    todo: Option<String>,
+    todos: Vec<Todo>,
     steps: Vec<Step>,
-    progress: f32,
+    focus: f32,
     ticked: f32,
     exit: Option<Exit>,
     asking: bool,
@@ -93,7 +97,8 @@ impl Island {
         }
         // 人多就把卡片縮窄，攤開的那張也算進去。
         let actors = self.stage.actors.iter().filter(|a| a.presence.target > 0.0);
-        let (cards, gaps, detail) = actors.fold((0.0, -GAP, 0.0), |(c, g, d), a| (c + base(a.helper), g + GAP, d + DETAIL_W * a.open.target));
+        let (cards, detail) = actors.fold((0.0, 0.0), |(c, d), a| (c + base(a.helper), d + DETAIL_W * a.open.target));
+        let gaps: f32 = self.gaps().iter().sum();
         self.squeeze.target = ((PANEL_MAX - PAD * 2.0 - gaps - detail) / f32::max(cards, 1.0)).clamp(TIGHT, 1.0);
         self.squeeze.step(self.dt);
 
@@ -161,10 +166,9 @@ impl Island {
                 before: a.before.clone(),
                 changed: a.exit.map_or(a.changed, |e| e.at),
                 clock: if a.agent.since > 0 { elapsed(now - a.agent.since) } else { String::new() },
-                plan: a.agent.plan,
-                todo: a.agent.todo.clone(),
+                todos: a.agent.todos.clone(),
                 steps: a.agent.steps.clone(),
-                progress: a.progress.pos,
+                focus: a.focus.pos,
                 ticked: a.ticked,
                 exit: a.exit,
                 asking: a.asking(),
@@ -188,10 +192,9 @@ impl Island {
                 before: String::new(),
                 changed: f32::NEG_INFINITY,
                 clock: String::new(),
-                plan: None,
-                todo: None,
+                todos: Vec::new(),
                 steps: Vec::new(),
-                progress: 0.0,
+                focus: 0.0,
                 ticked: f32::NEG_INFINITY,
                 exit: None,
                 asking: false,
@@ -208,17 +211,22 @@ impl Island {
             return self.recent.len() as f32 * (CARD_W + GAP) - GAP;
         }
         let pick = |s: &Spring| if goal { s.target } else { s.pos.max(0.0) };
-        let width = |a: &Actor| (base(a.helper) * pick(&self.squeeze) + DETAIL_W * pick(&a.open) + GAP) * pick(&a.presence);
-        self.stage.actors.iter().map(width).sum::<f32>() - GAP
+        let width = |(a, gap): (&Actor, f32)| (base(a.helper) * pick(&self.squeeze) + DETAIL_W * pick(&a.open) + gap) * pick(&a.presence);
+        self.stage.actors.iter().zip(self.gaps()).map(width).sum()
     }
 
-    /// 連線佔的高度；隊友又派人時多一層。
-    fn link_height(&self) -> f32 {
-        match self.stage.actors.iter().map(|a| a.level).max() {
-            None | Some(0) => 0.0,
-            Some(1) => 16.0,
-            _ => 24.0,
-        }
+    /// 每張卡右邊的間距；最後一張是 0。
+    fn gaps(&self) -> Vec<f32> {
+        let actors = &self.stage.actors;
+        let team = |i: usize| actors[i].helper || actors.get(i + 1).is_some_and(|n| n.helper);
+        (0..actors.len())
+            .map(|i| match actors.get(i + 1) {
+                None => 0.0,
+                Some(next) if next.helper => TRAY,
+                Some(_) if team(i) || team(i + 1) => TRAY_GAP,
+                Some(_) => GAP,
+            })
+            .collect()
     }
 
     pub(super) fn panel_size(&self, goal: bool) -> Vec2 {
@@ -226,7 +234,7 @@ impl Island {
             return Vec2::new(300.0, 128.0);
         }
         let w = (self.row_width(goal) + PAD * 2.0).clamp(self.floor.max(PANEL_MIN), PANEL_MAX);
-        Vec2::new(w, PAD + CARD_H + self.link_height() + PAD)
+        Vec2::new(w, PAD + CARD_H + PAD)
     }
 
     pub(super) fn paint_panel(&mut self, c: &Card) {
@@ -234,12 +242,12 @@ impl Island {
         let size = self.panel_size(false);
         self.spots.clear();
         if tiles.is_empty() {
-            ambience::draw(c, Rect::from_min_size(Pos2::ZERO, egui::vec2(size.x, size.y)), (74.0, 74.0), Mood::Sleep, self.t, theme::WHITE, 7);
+            ambience::draw(c, Rect::from_min_size(Pos2::ZERO, egui::vec2(size.x, size.y)), (74.0, 74.0), Mood::Sleep, self.t, c.skin.text, 7);
             let face = c.pos(74.0, 74.0);
             let stand = Stand { face, scale: 0.40, bake: 0.40, tint: Color32::WHITE, mask: self.frame, fade: None };
             self.act_idle(View::Panel, face, |p, lib| p.draw(&c.painter, lib, stand));
-            emote::draw(c, 118.0, 34.0, Mood::Sleep, self.t, theme::WHITE);
-            c.text(142.0, 70.0, "大家都在休息", 15.0, W::Bold, theme::WHITE, H::Left);
+            emote::draw(c, 118.0, 34.0, Mood::Sleep, self.t, c.skin.text);
+            c.text(142.0, 70.0, "大家都在休息", 15.0, W::Bold, c.skin.text, H::Left);
             return;
         }
         let row = self.row_width(false);
@@ -249,27 +257,33 @@ impl Island {
         let squeeze = self.squeeze.pos;
         let floor = PAD + CARD_H;
         let mut reveal = None;
-        // 連線畫在卡片後面，所以先記位置。
-        let mut centers: Vec<(f32, f32)> = Vec::new();
+        let gaps = if self.stage.actors.is_empty() { vec![GAP; tiles.len()] } else { self.gaps() };
+        // 依序升起；新來的人從下面冒出來，離開的人沉下去。
+        let rise = |i: usize| ease_out_cubic(((self.blend * 1.5) - i as f32 * 0.09).clamp(0.0, 1.0)) * tiles[i].here.min(1.0);
+        let slots: Vec<(f32, f32)> = tiles
+            .iter()
+            .zip(&gaps)
+            .map(|(tile, gap)| {
+                let (left, w) = (x, (base(tile.helper) * squeeze + DETAIL_W * tile.open) * tile.here);
+                x += w + gap * tile.here;
+                (left, w)
+            })
+            .collect();
+        let rises: Vec<f32> = (0..tiles.len()).map(rise).collect();
+        self.paint_trays(c, &tiles, &slots, &rises);
         for (i, tile) in tiles.iter().enumerate() {
             let card = base(tile.helper) * squeeze;
             let w = card + DETAIL_W * tile.open;
-            let h = if tile.helper { HELPER_H } else { CARD_H };
-            // 依序升起；新來的人從下面冒出來，離開的人沉下去。
-            let rise = ease_out_cubic(((self.blend * 1.5) - i as f32 * 0.09).clamp(0.0, 1.0)) * tile.here.min(1.0);
-            let y = floor - h + (1.0 - rise) * 30.0;
-            let slot = (w + GAP) * tile.here;
-            let mid = x + (slot - GAP * tile.here) / 2.0;
-            let tc = c.faded(rise).scaled(mid, y + h, 0.82 + 0.18 * tile.here.min(1.04));
-            let face = self.paint_tile(&tc, tile, mid - w / 2.0, y, w, h, card);
-            self.spots.push(Spot { id: tile.who.id.clone(), rect: c.rect(x, y, slot - GAP * tile.here, h), face });
+            let (left, slot) = slots[i];
+            let mid = left + slot / 2.0;
+            let y = floor - CARD_H + (1.0 - rises[i]) * 30.0;
+            let tc = c.faded(rises[i]).scaled(mid, y + CARD_H, 0.82 + 0.18 * tile.here.min(1.04));
+            let face = self.paint_tile(&tc, tile, mid - w / 2.0, y, w, CARD_H, card);
+            self.spots.push(Spot { id: tile.who.id.clone(), rect: c.rect(left, y, slot, CARD_H), face });
             if tile.open > 0.2 {
-                reveal = Some((x + self.scroll.pos, x + self.scroll.pos + w));
+                reveal = Some((left + self.scroll.pos, left + self.scroll.pos + w));
             }
-            centers.push((mid - w / 2.0 + card / 2.0, rise));
-            x += slot;
         }
-        self.paint_links(c, &tiles, &centers, floor + 2.0);
         self.scroll.target = self.scroll.target.clamp(0.0, overflow);
         if overflow > 1.0 {
             // 攤開的卡要整張看得到
@@ -277,7 +291,7 @@ impl Island {
                 let (least, most) = (right - PAD - room, left - PAD);
                 self.scroll.target = self.scroll.target.clamp(least.min(most), most).clamp(0.0, overflow);
             }
-            let night = Color32::from_rgb(14, 14, 18);
+            let night = c.skin.raised;
             for (hidden, edge, inner) in [(self.scroll.pos, 0.0, 34.0), (overflow - self.scroll.pos, size.x, size.x - 34.0)] {
                 let k = smoothstep(0.0, 24.0, hidden);
                 let (x0, x1) = (c.pos(edge, 0.0).x, c.pos(inner, 0.0).x);
@@ -294,42 +308,18 @@ impl Island {
         self.paint_chats(c, size);
     }
 
-    /// 主導者 → 隊友的連線：同一位主導者共用一條主幹，光點沿線流動；有對話時整條亮起來。
-    fn paint_links(&mut self, c: &Card, tiles: &[Tile], centers: &[(f32, f32)], y: f32) {
-        let levels: Vec<u8> = self.stage.actors.iter().map(|a| a.level).collect();
-        let deepest = levels.iter().copied().max().unwrap_or(0);
-        for (i, lead) in tiles.iter().enumerate() {
-            let depth = 11.0 + 8.0 * (deepest.saturating_sub(levels.get(i).copied().unwrap_or(0) + 1)) as f32;
-            let mut from = centers[i].0;
-            let mut first = true;
-            for (j, kid) in tiles.iter().enumerate().filter(|(_, t)| t.helper && t.who.parent.as_ref() == Some(&lead.who.id)) {
-                let (to, rise) = centers[j];
-                let c = &c.faded(rise * centers[i].1);
-                let (a, b) = (lead.look.accent, kid.look.accent);
-                let talk = self.partner(&kid.who.id).filter(|(id, ..)| *id == lead.who.id);
-                let hot = talk.map_or(0.0, |(_, _, age)| smoothstep(0.0, 0.3, age) * smoothstep(CHAT_END, CHAT_END - 1.5, age));
-                let idle = kid.exit.is_some();
-                // 第一位從主導者身上拉線，後面的接在主幹上，重疊處才不會越疊越亮。
-                let trunk = elbow(from, to, y, depth, first);
-                c.path(&trunk, 1.6 + 0.8 * hot, alpha(mix(a, b, 0.6), if idle { 0.25 } else { 0.5 + 0.5 * hot }));
-                c.circle(to, y, 2.4, alpha(b, 0.9));
-                (from, first) = (to, false);
-                // 光點走完整條路；隊友回話時反過來跑。
-                let whole = elbow(centers[i].0, to, y, depth, true);
-                let back = talk.is_some_and(|(_, speaking, _)| speaking);
-                if !idle {
-                    for n in 0..2 {
-                        let k = (self.t * (0.38 + 0.5 * hot) + n as f32 / 2.0 + j as f32 * 0.21).fract();
-                        let p = along(&whole, if back { 1.0 - k } else { k });
-                        let fade = (k * PI).sin();
-                        c.glow(p.0, p.1, 6.0 + 3.0 * hot, alpha(mix(a, b, k), 0.6 * fade));
-                        c.circle(p.0, p.1, 1.8, alpha(Color32::WHITE, fade));
-                    }
-                }
-            }
-            if !first {
-                c.faded(centers[i].1).circle(centers[i].0, y, 2.8, lead.look.accent);
-            }
+    /// 主導者與她的隊友共用一塊底座；彼此說話時亮一點。
+    fn paint_trays(&self, c: &Card, tiles: &[Tile], slots: &[(f32, f32)], rises: &[f32]) {
+        for group in self.stage.groups().into_iter().filter(|g| g.len() > 1) {
+            let talk = group.clone().filter_map(|i| self.partner(&tiles[i].who.id)).map(|(_, _, age)| smoothstep(0.0, 0.3, age) * smoothstep(CHAT_END, CHAT_END - 1.5, age)).fold(0.0, f32::max);
+            let (first, last) = (group.start, group.end - 1);
+            let left = slots[first].0 - TRAY;
+            let right = slots[last].0 + slots[last].1 + TRAY;
+            // 只剩主導者時底座跟著隊友一起退場
+            let here = group.clone().skip(1).map(|i| tiles[i].here.min(1.0)).fold(0.0, f32::max);
+            let top = PAD + PEEK - TRAY;
+            let accent = tiles[first].look.accent;
+            c.faded(rises[first] * here).fill(left, top, right - left, CARD_H - PEEK + TRAY * 2.0, 16.0 + TRAY, mix(c.skin.raised, accent, 0.17 + 0.13 * talk));
         }
     }
 
@@ -341,11 +331,11 @@ impl Island {
         let hover = self.hovered(c, x, y, w, h);
         let lift = c.painter.ctx().animate_bool_with_time(egui::Id::new(("tile", &tile.who.id)), hover, 0.14);
         let resting = tile.mood == Mood::Sleep;
-        let night = Color32::from_rgb(17, 17, 23);
+        let night = c.skin.raised;
         let top = y + PEEK;
         let mask = Mask { rect: c.rect(x, y, w, h), radius: 16.0 * c.s };
         // 卡面：上半留給角色，頭可以探出卡片上緣。
-        c.vgrad(x, top, w, h - PEEK, 16.0, mix(night, accent, 0.44 + 0.10 * lift), mix(night, accent, 0.10));
+        c.vgrad(x, top, w, h - PEEK, 16.0, mix(night, accent, 0.40 + 0.10 * lift), mix(night, accent, 0.10));
         let mid = x + card / 2.0;
         // 帽子、耳朵高的角色臉要放低一點，頭頂才不會被島的上緣切掉。
         let scale = if tile.helper { 0.31 } else { 0.36 };
@@ -375,8 +365,8 @@ impl Island {
         let inner = card - 20.0;
         let lines = c.wrap(&tile.who.title, 12.0, W::Semibold, inner, 2);
         let bottom = y + h;
-        let title = bottom - 31.0 - (lines.len() as f32 - 1.0) * 15.0;
-        scrim(c, x, title - 62.0, w, title - 16.0, bottom, alpha(mix(night, accent, 0.12), 0.93), mask);
+        let title = bottom - 30.0 - (lines.len() as f32 - 1.0) * 15.0;
+        scrim(c, x, title - 62.0, w, title - 16.0, bottom, alpha(c.skin.card(accent), 0.93), mask);
         // 換動作時一道光掃過卡面
         let sweep = ambience::sheen(c, Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, h - PEEK)), (t - tile.changed) / 0.75, alpha(mix(accent, Color32::WHITE, 0.6), 0.20));
         c.painter.add(egui::Shape::mesh(mask.apply(&sweep)));
@@ -388,15 +378,15 @@ impl Island {
             emote::draw(&c.scaled(ex, ey, 0.4 + 0.6 * pop), ex, ey, tile.mood, t, accent);
         }
 
-        let soft = mix(accent, Color32::WHITE, 0.45);
+        let soft = c.skin.soft(accent);
         let model = model_name(&tile.who.model);
         c.text(x + 10.0, title - 15.0, &c.fit(&model, 10.0, W::Semibold, inner), 10.0, W::Semibold, soft, H::Left);
         for (i, line) in lines.iter().enumerate() {
-            c.text(x + 10.0, title + i as f32 * 15.0, line, 12.0, W::Semibold, theme::WHITE, H::Left);
+            c.text(x + 10.0, title + i as f32 * 15.0, line, 12.0, W::Semibold, c.skin.text, H::Left);
         }
         let line_y = bottom - 13.0;
         // 縮窄時時間先讓位給動作；攤開後仍看得到。
-        let clock = if inner > 92.0 { c.text(x + card - 10.0, line_y, &tile.clock, 10.5, W::Regular, theme::DIM, H::Right) } else { 0.0 };
+        let clock = if inner > 92.0 { c.text(x + card - 10.0, line_y, &tile.clock, 10.5, W::Regular, c.skin.dim, H::Right) } else { 0.0 };
         let k = ease_in_out((t - tile.changed) / 0.36);
         for (text, show, dy) in [(&tile.before, 1.0 - 1.6 * k, -8.0 * k), (&tile.doing, 1.6 * k - 0.6, 8.0 * (1.0 - k))] {
             if show > 0.0 && !text.is_empty() {
@@ -404,12 +394,9 @@ impl Island {
                 c.faded(show).text(x + 10.0, line_y + dy, &text, 11.0, W::Regular, soft, H::Left);
             }
         }
-        if let Some(plan) = tile.plan {
-            progress(c, x + 10.0, bottom - 7.0, inner, plan, tile.progress, accent, t, tile.ticked);
-        }
         if tile.open > 0.05 {
             let detail = c.clipped(x, y, w, h).faded(smoothstep(0.35, 0.95, tile.open)).shifted((1.0 - tile.open.min(1.0)) * 16.0, 0.0);
-            self.paint_detail(&detail, tile, x + card + 8.0, top, DETAIL_W - 20.0, h - PEEK);
+            self.paint_detail(&detail, tile, x + card + 10.0, top, DETAIL_W - 24.0, h - PEEK);
         }
         if let Some(Exit { at, failed: Some(failed) }) = tile.exit {
             self.paint_exit(c, (ex, ey), t - at, failed);
@@ -426,68 +413,131 @@ impl Island {
         face
     }
 
-    /// 攤開後的右半邊：現在的待辦，下面接著說過的話與做過的步驟。
+    /// 攤開後的右半邊：她自己列的待辦（沒有就列最近做了什麼），底下是最近跟誰說過話。
     fn paint_detail(&mut self, c: &Card, tile: &Tile, x: f32, y: f32, w: f32, h: f32) {
-        let accent = tile.look.accent;
-        let soft = mix(accent, Color32::WHITE, 0.45);
         // 哪個專案、在哪台電腦
         let place = [Some(tile.project.as_str()), tile.who.home.as_ref().map(|h| h.name.as_str())];
         let place = place.into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("・");
-        c.text(x, y + 20.0, &c.fit(&place, 10.5, W::Regular, w), 10.5, W::Regular, theme::GRAY, H::Left);
-        let mut row = y + 39.0;
-        if let Some(todo) = tile.todo.as_ref().filter(|_| tile.exit.is_none()) {
-            for line in c.wrap(todo, 12.0, W::Semibold, w, 2) {
-                c.text(x, row, &line, 12.0, W::Semibold, theme::WHITE, H::Left);
-                row += 16.0;
-            }
-            row += 5.0;
-        }
+        let on = mix(c.skin.raised, tile.look.accent, 0.40);
+        let quiet = legible(c.skin.gray, on);
+        let done = tile.todos.iter().filter(|t| t.state == Progress::Done).count();
+        let count = if tile.todos.is_empty() { 0.0 } else { c.text(x + w, y + 21.0, &format!("{done}/{}", tile.todos.len()), 11.0, W::Semibold, quiet, H::Right) + 8.0 };
+        c.text(x, y + 21.0, &c.fit(&place, 11.0, W::Regular, w - count), 11.0, W::Regular, quiet, H::Left);
 
-        const ROW: f32 = 18.5;
-        let last = y + h - 10.0;
+        let mut bottom = y + h - 8.0;
         let chats: Vec<(Persona, bool, String, f32)> = self
             .log
             .iter()
             .rev()
             .filter(|m| m.at <= self.t && (m.from.id == tile.who.id || m.to.id == tile.who.id))
-            .take(2)
+            .take(if tile.todos.is_empty() { 2 } else { 1 })
             .map(|m| {
                 let out = m.from.id == tile.who.id;
                 (if out { m.to.clone() } else { m.from.clone() }, out, if m.text.is_empty() { m.to.title.clone() } else { m.text.clone() }, m.at)
             })
             .collect();
         for (who, out, text, at) in chats {
-            // 剛說的話從旁邊滑進來
-            let k = ease_out_cubic((self.t - at) / 0.4);
-            let c = &c.faded(k).shifted((1.0 - k) * if out { 14.0 } else { -14.0 }, 0.0);
-            let look = self.stage.look(&who);
-            let cy = row - 4.0;
-            c.circle(x + 7.0, cy, 7.5, mix(look.accent, Color32::from_rgb(20, 20, 26), 0.55));
-            Puppet::new(look.figure, look.variant, look.accent, seed(&who.id)).draw_avatar(&c.painter, &mut self.library, c.pos(x + 7.0, cy), 7.0, 13.0, Color32::WHITE);
-            // 箭頭指向聽的人
-            let dir = if out { -1.0 } else { 1.0 };
-            let ax = x + 21.0;
-            c.path(&[(ax - 2.0 * dir, cy - 3.0), (ax + 1.5 * dir, cy), (ax - 2.0 * dir, cy + 3.0)], 1.5, look.accent);
-            c.text(x + 29.0, row, &c.fit(&text, 11.0, W::Regular, w - 29.0), 11.0, W::Regular, Color32::from_rgb(226, 226, 234), H::Left);
-            row += ROW;
+            bottom -= ROW;
+            self.paint_note(c, &who, out, &text, at, (x, bottom, w));
         }
-        // 步驟時間軸：最上面是最新的
-        let steps: Vec<&Step> = tile.steps.iter().take(((last - row) / ROW + 1.0).max(0.0) as usize).collect();
-        for (i, step) in steps.iter().enumerate() {
-            let cy = row - 4.0;
+        let area = Rect::from_min_max(Pos2::new(x, y + 30.0), Pos2::new(x + w, bottom));
+        if tile.todos.is_empty() {
+            self.paint_steps(c, tile, area);
+        } else {
+            self.paint_todos(c, tile, area);
+        }
+    }
+
+    /// 說過的一句話：頭像、方向、內容。
+    fn paint_note(&mut self, c: &Card, who: &Persona, out: bool, text: &str, at: f32, (x, y, w): (f32, f32, f32)) {
+        // 剛說的話從旁邊滑進來
+        let k = ease_out_cubic((self.t - at) / 0.4);
+        let c = &c.faded(k).shifted((1.0 - k) * if out { 14.0 } else { -14.0 }, 0.0);
+        let look = self.stage.look(who);
+        let cy = y + ROW / 2.0;
+        c.circle(x + 7.0, cy, 8.0, mix(look.accent, c.skin.base, 0.55));
+        Puppet::new(look.figure, look.variant, look.accent, seed(&who.id)).draw_avatar(&c.painter, &mut self.library, c.pos(x + 7.0, cy), 7.5 * c.s, 13.0, Color32::WHITE);
+        // 箭頭指向聽的人
+        let dir = if out { -1.0 } else { 1.0 };
+        let ax = x + 22.0;
+        c.path(&[(ax - 2.0 * dir, cy - 3.0), (ax + 1.5 * dir, cy), (ax - 2.0 * dir, cy + 3.0)], 1.5, c.skin.soft(look.accent));
+        c.centered_text(x + 30.0, cy, &c.fit(text, 11.0, W::Regular, w - 30.0), 11.0, W::Regular, c.skin.body, H::Left);
+    }
+
+    /// 待辦清單：做完的打勾退後，正在做的整行亮起來；清單太長時跟著進度捲動。
+    fn paint_todos(&self, c: &Card, tile: &Tile, area: Rect) {
+        let all = tile.todos.len();
+        let room = (area.height() / ROW).floor().max(1.0);
+        let current = stage::focus(&tile.todos);
+        let top = (tile.focus - 1.0).clamp(0.0, (all as f32 - room).max(0.0));
+        let at = |i: f32| area.top() + (i - top) * ROW;
+        let c = &c.clipped(area.left() - 8.0, area.top(), area.width() + 16.0, room * ROW);
+        if current < all {
+            highlight(c, area, at(tile.focus.min(all as f32 - 1.0)), tile.look.accent);
+        }
+        for (i, todo) in tile.todos.iter().enumerate() {
+            let y = at(i as f32);
+            // 捲到邊緣的淡掉，不會切半個字
+            let seen = smoothstep(-ROW, 0.0, y - area.top()) * smoothstep(room * ROW, (room - 1.0) * ROW, y - area.top());
+            if seen < 0.02 {
+                continue;
+            }
+            let state = if i == current { Progress::Doing } else { todo.state };
+            // 剛完成的那一項，勾是現在才畫上去的
+            let fresh = if i + 1 == current { (self.t - tile.ticked) / 0.45 } else { 1.0 };
+            self.paint_row(&c.faded(seen), area.left(), y, area.width(), &todo.text, state, fresh, tile.look.accent);
+        }
+    }
+
+    /// 沒有待辦清單時，列出最近做了什麼；新的在上面。
+    fn paint_steps(&self, c: &Card, tile: &Tile, area: Rect) {
+        for (i, step) in tile.steps.iter().take((area.height() / ROW) as usize).enumerate() {
+            let y = area.top() + i as f32 * ROW;
             let live = i == 0 && step.text == tile.doing;
-            if i + 1 < steps.len() {
-                c.seg((x + 7.0, cy + 5.0), (x + 7.0, cy + ROW - 5.0), 1.2, alpha(accent, 0.35));
-            }
+            let times = if step.times > 1 { c.text_w(&format!("×{}", step.times), 10.5, W::Regular) + 8.0 } else { 0.0 };
             if live {
-                c.circle(x + 7.0, cy, 3.4 + 3.0 * (self.t * 1.2).fract(), alpha(accent, 0.45 * (1.0 - (self.t * 1.2).fract())));
+                highlight(c, area, y, tile.look.accent);
             }
-            c.circle(x + 7.0, cy, if live { 3.4 } else { 2.4 }, alpha(accent, if live { 1.0 } else { 0.6 }));
-            let times = if step.times > 1 { c.text(x + w, row, &format!("×{}", step.times), 10.0, W::Regular, theme::DIM, H::Right) + 6.0 } else { 0.0 };
-            let color = if live { soft } else { mix(Color32::from_rgb(214, 214, 222), theme::GRAY, i as f32 / 4.0) };
-            c.text(x + 18.0, row, &c.fit(&step.text, 11.0, W::Regular, w - 18.0 - times), 11.0, W::Regular, color, H::Left);
-            row += ROW;
+            self.paint_row(c, area.left(), y, area.width() - times, &step.text, if live { Progress::Doing } else { Progress::Done }, 1.0, tile.look.accent);
+            if times > 0.0 {
+                c.centered_text(area.right(), y + ROW / 2.0, &format!("×{}", step.times), 10.5, W::Regular, legible(c.skin.gray, mix(c.skin.raised, tile.look.accent, 0.3)), H::Right);
+            }
         }
+    }
+
+    /// 清單的一行。`fresh` 0..1 是打勾畫到哪裡。
+    #[allow(clippy::too_many_arguments)]
+    fn paint_row(&self, c: &Card, x: f32, y: f32, w: f32, text: &str, state: Progress, fresh: f32, accent: Color32) {
+        let (ix, cy) = (x + 6.0, y + ROW / 2.0);
+        let on = mix(c.skin.raised, accent, 0.3);
+        let (weight, color) = match state {
+            Progress::Done => {
+                let pop = 1.0 + 0.5 * (fresh.clamp(0.0, 1.0) * PI).sin();
+                c.circle(ix, cy, 6.5 * pop, mix(on, accent, 0.55));
+                check(c, ix, cy, 7.5, fresh, 1.6, legible(c.skin.text, mix(on, accent, 0.55)));
+                (W::Regular, legible(c.skin.gray, on))
+            }
+            Progress::Doing => {
+                let a = self.t * 4.0;
+                c.ring_centered(ix, cy, 5.6, 1.8, alpha(c.skin.text, 0.22));
+                c.arc(ix, cy, 5.6, a, a + 1.9, 1.8, c.skin.text);
+                (W::Semibold, c.skin.text)
+            }
+            Progress::Waiting => {
+                c.ring_centered(ix, cy, 5.6, 1.3, alpha(c.skin.text, 0.4));
+                (W::Regular, legible(c.skin.body, on))
+            }
+        };
+        c.centered_text(x + 20.0, cy, &c.fit(text, 11.5, weight, w - 20.0), 11.5, weight, color, H::Left);
+    }
+
+    /// 調主題時左邊那張預覽卡：有人在場就用她。
+    pub(super) fn paint_sample(&mut self, c: &Card) {
+        let mut tiles = self.tiles();
+        let mut tile = if tiles.is_empty() { sample() } else { tiles.swap_remove(0) };
+        (tile.look, tile.open, tile.here, tile.helper, tile.exit) = (self.stage.look(&tile.who), 0.0, 1.0, false, None);
+        let c = &c.ghost();
+        self.paint_tile(c, &tile, 20.0, PAD, CARD_W, CARD_H, CARD_W);
     }
 
     /// 下台：成功打勾、失敗打叉，外圈盪開。
@@ -520,8 +570,7 @@ impl Island {
             let place = |id: &str| self.spots.iter().find(|s| s.id == id).map(|s| (c.to_local(s.face), c.to_local(s.rect.center())));
             let (Some((from, _)), Some((to, _))) = (place(&chat.from.id), place(&chat.to.id)) else { continue };
             let age = t - chat.at;
-            let look = |who: &Persona| self.stage.actors.iter().find(|a| a.agent.who.id == who.id).map(|_| figure_of(who).theme);
-            let tint = look(&chat.from).unwrap_or(Color32::WHITE);
+            let tint = self.stage.look(&chat.from).accent;
             let flight = ((age - LIFT) / (LAND - LIFT)).clamp(0.0, 1.0);
             let arc = |k: f32| (lerp(from.x, to.x, k), lerp(from.y, to.y, k) - 44.0 * (k * PI).sin());
             if flight > 0.0 && flight < 1.0 {
@@ -552,74 +601,39 @@ impl Island {
             }
             shown.push(area);
             let b = c.faded(show).scaled(from.x, by, 0.6 + 0.4 * grow);
-            let paper = Color32::from_rgb(250, 249, 255);
+            let paper = c.skin.paper;
             b.poly(&[(from.x - 6.0, by + 2.0), (from.x, by - 8.0), (from.x + 6.0, by + 2.0)], paper);
             b.fill(bx, by, wide, tall, 12.0, paper);
-            type_out(&b, bx + 11.0, by + 17.0, &lines, 11.5, 16.0, Color32::from_rgb(44, 40, 58), age - 0.15);
+            type_out(&b, bx + 11.0, by + 17.0, &lines, 11.5, 16.0, c.skin.ink, age - 0.15);
         }
     }
 }
 
-/// 待辦進度：項目不多時一格一格畫，完成的那格會亮一下。
-#[allow(clippy::too_many_arguments)]
-fn progress(c: &Card, x: f32, y: f32, w: f32, (done, all): (u32, u32), k: f32, color: Color32, t: f32, ticked: f32) {
-    let flash = 1.0 - ease_out_cubic((t - ticked) / 0.9);
-    let cells = if all <= 10 { all.max(1) } else { 1 };
-    let gap = 2.5;
-    let cell = (w - gap * (cells - 1) as f32) / cells as f32;
-    for i in 0..cells {
-        let cx = x + i as f32 * (cell + gap);
-        let full = (k * cells as f32 - i as f32).clamp(0.0, 1.0);
-        c.fill(cx, y, cell, 2.6, 1.3, alpha(Color32::WHITE, 0.14));
-        if full > 0.01 {
-            c.fill(cx, y, (cell * full).max(2.6), 2.6, 1.3, color);
-        }
-        // 正在做的那格輕輕呼吸
-        if cells > 1 && i == done {
-            c.fill(cx, y, cell, 2.6, 1.3, alpha(color, 0.25 + 0.25 * (t * 3.0).sin()));
-        }
-    }
-    if flash > 0.01 && done > 0 {
-        let end = x + w * done as f32 / all.max(1) as f32;
-        c.glow(end - 3.0, y + 1.3, 20.0, alpha(mix(color, Color32::WHITE, 0.5), flash));
-        emote::star(c, end - 3.0, y + 1.3, 10.0 * flash, Color32::WHITE);
-    }
+/// 正在進行的那一行的底色。
+fn highlight(c: &Card, area: Rect, y: f32, accent: Color32) {
+    c.fill(area.left() - 7.0, y, area.width() + 13.0, ROW, 9.0, alpha(mix(accent, c.skin.text, 0.35), 0.24));
 }
 
-/// 由主導者往下、橫走、再往上接到隊友的圓角折線。`drop` 為假時從主幹中途開始。
-fn elbow(from: f32, to: f32, y: f32, depth: f32, drop: bool) -> Vec<(f32, f32)> {
-    let dir = (to - from).signum();
-    let r = depth.min(9.0).min((to - from).abs() / 2.0);
-    let low = y + depth;
-    let mut out = Vec::new();
-    if drop {
-        out.push((from, y));
-        out.extend((0..=8).map(|i| {
-            let a = i as f32 / 8.0 * PI / 2.0;
-            (from + dir * r * (1.0 - a.cos()), low - r + r * a.sin())
-        }));
-    } else {
-        out.push((from - dir * r, low));
+/// 沒有人在場時，預覽卡上的樣本。
+fn sample() -> Tile {
+    let who = Persona { id: "sample".into(), title: "預覽".into(), model: "claude-opus-5-6".into(), ..Default::default() };
+    Tile {
+        look: Look { figure: figure_of(&who), variant: 0, accent: figure_of(&who).theme },
+        who,
+        project: String::new(),
+        mood: Mood::Write,
+        doing: "寫程式".into(),
+        before: String::new(),
+        changed: f32::NEG_INFINITY,
+        clock: String::new(),
+        todos: Vec::new(),
+        steps: Vec::new(),
+        focus: 0.0,
+        ticked: f32::NEG_INFINITY,
+        exit: None,
+        asking: false,
+        helper: false,
+        here: 1.0,
+        open: 0.0,
     }
-    out.extend((0..=8).map(|i| {
-        let a = i as f32 / 8.0 * PI / 2.0;
-        (to - dir * r * (1.0 - a.sin()), low - r + r * a.cos())
-    }));
-    out.push((to, y));
-    out
 }
-
-/// 折線上走到 `k` 比例的位置。
-fn along(line: &[(f32, f32)], k: f32) -> (f32, f32) {
-    let len = |w: &[(f32, f32)]| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
-    let mut left = line.windows(2).map(len).sum::<f32>() * k;
-    for w in line.windows(2) {
-        let l = len(w);
-        if left <= l && l > 0.0 {
-            return (lerp(w[0].0, w[1].0, left / l), lerp(w[0].1, w[1].1, left / l));
-        }
-        left -= l;
-    }
-    *line.last().expect("折線不是空的")
-}
-

@@ -143,8 +143,7 @@ struct Machine {
 struct Detail {
     activity: Activity,
     since: i64,
-    plan: Option<(u32, u32)>,
-    todo: Option<String>,
+    todos: Vec<Todo>,
     question: Option<Question>,
 }
 
@@ -297,8 +296,7 @@ impl Machine {
             mood: if asking { Mood::Ask } else { mood },
             doing: if asking { "等你回覆".into() } else { doing },
             since: detail.since,
-            plan: detail.plan,
-            todo: detail.todo,
+            todos: detail.todos,
             steps,
             question: asking.then(|| detail.question.unwrap_or(Question { text: "有問題想問你".into(), options: vec![] })),
         }))
@@ -365,7 +363,7 @@ impl Detail {
         let items: Vec<&Value> = list(&read["items"]).iter().rev().filter(|i| run.is_none() || i["runId"].as_str() == run).collect();
         let text = |i: &Value| i["text"].as_str().unwrap_or_default().to_owned();
         let of_kind = |kind: &str| items.iter().find(|i| i["type"] == kind).map(|i| text(i));
-        let (plan, todo) = of_kind("todo_list").and_then(|t| plan(&t)).unzip();
+        let todos = of_kind("todo_list").map(|t| todos(&t)).unwrap_or_default();
         let runs = list(&read["recentRuns"]);
         let active = runs.iter().find(|r| r["runId"].as_str() == run).or(runs.first());
         let steps: Vec<Item> = items
@@ -384,19 +382,15 @@ impl Detail {
         Self {
             activity: Activity::of(&steps),
             since: active.and_then(|r| r["requestedAt"].as_str()).map_or(0, millis),
-            plan,
-            todo: todo.flatten(),
+            todos,
             question: items.iter().find(|i| i["type"] == "user_input_request" && i["status"] != "completed").map(|i| feed::question("user_input", Some(&text(i)), None)),
         }
     }
 }
 
 /// 待辦清單的純文字：每行 `[狀態] 內容`。
-fn plan(text: &str) -> Option<((u32, u32), Option<String>)> {
-    let steps: Vec<(&str, &str)> = text.lines().filter_map(|l| l.strip_prefix('[')?.split_once("] ")).collect();
-    let done = steps.iter().filter(|s| s.0 == "completed").count() as u32;
-    let current = steps.iter().find(|s| s.0 == "running").or_else(|| steps.iter().find(|s| s.0 == "pending"));
-    (!steps.is_empty()).then(|| ((done, steps.len() as u32), current.map(|s| tidy(s.1, 60))))
+fn todos(text: &str) -> Vec<Todo> {
+    text.lines().filter_map(|l| l.strip_prefix('[')?.split_once("] ")).map(|(status, text)| feed::todo(status, text)).collect()
 }
 
 /// 內容可能被截斷，不一定是完整 JSON，直接找欄位。

@@ -2,6 +2,7 @@
 use super::*;
 use crate::ambience;
 use crate::emote;
+use crate::skin::legible;
 use crate::upstream::anim::{ease_in_out, ease_out_back, ease_out_cubic, lerp};
 use crate::upstream::paint::{alpha, check, H};
 use crate::upstream::theme::W;
@@ -78,7 +79,7 @@ impl Island {
             });
         }
         // 名牌：壓在立繪下緣，漸層橫跨整座島才不會有接縫
-        scrim(c, 0.0, TALK.y - 64.0, TALK.x, TALK.y - 20.0, TALK.y, Color32::from_rgba_unmultiplied(13, 13, 18, 225), self.frame);
+        scrim(c, 0.0, TALK.y - 64.0, TALK.x, TALK.y - 20.0, TALK.y, alpha(c.skin.base, 0.88), self.frame);
         for (who, x) in [(left, 84.0), (right, TALK.x - 84.0)] {
             self.nameplate(&c.faded(enter), who, x, TALK.y - 26.0, 148.0);
         }
@@ -98,12 +99,12 @@ impl Island {
         let lines = bubble.wrap(body, 12.0, W::Regular, bw - 28.0, 4);
         let bh = 36.0 + lines.len() as f32 * 17.0;
         let by = 92.0 - bh / 2.0;
-        let paper = Color32::from_rgb(250, 249, 255);
+        let paper = c.skin.paper;
         let tail = if sender_left { (bx + 2.0, bx - 11.0) } else { (bx + bw - 2.0, bx + bw + 11.0) };
         bubble.poly(&[(tail.0, 82.0), (tail.1, 91.0), (tail.0, 98.0)], paper);
         bubble.fill(bx, by, bw, bh, 15.0, paper);
-        let ink = Color32::from_rgb(44, 40, 58);
-        bubble.text(bx + 14.0, by + 20.0, label, 11.5, W::Bold, mix(tint, ink, 0.38), H::Left);
+        let ink = c.skin.ink;
+        bubble.text(bx + 14.0, by + 20.0, label, 11.5, W::Bold, legible(tint, paper), H::Left);
         type_out(&bubble, bx + 14.0, by + 38.0, &lines, 12.0, 17.0, ink, since - 0.35);
 
         // 東西沿拋物線飛過去，落地時冒愛心或星星。
@@ -137,7 +138,7 @@ impl Island {
             }
             p.draw(&c.painter, lib, stand);
         });
-        scrim(c, 0.0, size.y - 66.0, size.x, size.y - 20.0, size.y, Color32::from_rgba_unmultiplied(13, 13, 18, 225), self.frame);
+        scrim(c, 0.0, size.y - 66.0, size.x, size.y - 20.0, size.y, alpha(c.skin.base, 0.88), self.frame);
         self.nameplate(&c.faded(enter), lead, 88.0, size.y - 26.0, 156.0);
 
         let mut target = lead;
@@ -148,17 +149,17 @@ impl Island {
             }
         }
         if members.len() > CREW_MAX {
-            c.centered_text(size.x - 26.0, size.y / 2.0, &format!("+{}", members.len() - CREW_MAX), 14.0, W::Bold, theme::GRAY, H::Center);
+            c.centered_text(size.x - 26.0, size.y / 2.0, &format!("+{}", members.len() - CREW_MAX), 14.0, W::Bold, c.skin.gray, H::Center);
         }
 
         let say = if spawn { "分頭進行！".to_owned() } else { format!("收到 {arrived}/{}", members.len()) };
         let grow = ease_out_back((since - 0.15) / 0.4);
         let w = c.text_w(&say, 12.5, W::Bold) + 24.0;
         let b = c.faded(grow).scaled(150.0, 44.0, 0.6 + 0.4 * grow);
-        let paper = Color32::from_rgb(250, 249, 255);
+        let paper = c.skin.paper;
         b.poly(&[(164.0, 44.0), (148.0, 52.0), (176.0, 50.0)], paper);
         b.fill(158.0, 22.0, w, 28.0, 14.0, paper);
-        b.centered_text(158.0 + w / 2.0, 36.0, &say, 12.5, W::Bold, mix(accent, Color32::from_rgb(44, 40, 58), 0.45), H::Center);
+        b.centered_text(158.0 + w / 2.0, 36.0, &say, 12.5, W::Bold, legible(accent, paper), H::Center);
 
         // 包裹最後畫，飛過卡片上方
         for (i, m) in members.iter().take(CREW_MAX).enumerate() {
@@ -192,7 +193,7 @@ impl Island {
         }
         let hover = self.hovered(c, x, y, w, h);
         let c = &c.faded(k * 1.4).scaled(mid, y + h, 0.7 + 0.3 * k);
-        let night = Color32::from_rgb(17, 17, 23);
+        let night = c.skin.raised;
         let color = if m.failed && landed { theme::RED } else { look.accent };
         c.vgrad(x, y + 14.0, w, h - 14.0, 16.0, mix(night, color, if hover { 0.56 } else { 0.44 }), mix(night, color, 0.10));
         let mood = match (spawn, m.failed, landed) {
@@ -208,18 +209,18 @@ impl Island {
         let stand = Stand { face, scale: 0.30 * c.s, bake: 0.30, tint: Color32::WHITE, mask, fade: None };
         self.act(&m.who, View::Popup, mood, face, |p, lib| p.draw(&c.painter, lib, stand));
         scrim(c, x, y + h - 98.0, w, y + h - 54.0, y + h, alpha(mix(night, color, 0.12), 0.93), mask);
-        let soft = mix(color, Color32::WHITE, 0.45);
+        let soft = c.skin.soft(color);
         let short = spawn || m.text.is_empty();
         c.text(x + 8.0, y + h - if short { 43.0 } else { 55.0 }, &c.fit(&model_name(&m.who.model), 10.0, W::Semibold, w - 14.0), 10.0, W::Semibold, soft, H::Left);
         // 派工看任務全名，交件則一行任務、一行成果。
         if short {
             for (i, line) in c.wrap(&m.who.title, 11.5, W::Semibold, w - 14.0, 2).iter().enumerate() {
-                c.text(x + 8.0, y + h - 27.0 + i as f32 * 15.0, line, 11.5, W::Semibold, theme::WHITE, H::Left);
+                c.text(x + 8.0, y + h - 27.0 + i as f32 * 15.0, line, 11.5, W::Semibold, c.skin.text, H::Left);
             }
         } else {
-            c.text(x + 8.0, y + h - 40.0, &c.fit(&m.who.title, 11.5, W::Semibold, w - 14.0), 11.5, W::Semibold, theme::WHITE, H::Left);
+            c.text(x + 8.0, y + h - 40.0, &c.fit(&m.who.title, 11.5, W::Semibold, w - 14.0), 11.5, W::Semibold, c.skin.text, H::Left);
             for (i, line) in c.wrap(&m.text, 10.5, W::Regular, w - 14.0, 2).iter().enumerate() {
-                c.text(x + 8.0, y + h - 24.0 + i as f32 * 14.0, line, 10.5, W::Regular, Color32::from_rgb(206, 206, 216), H::Left);
+                c.text(x + 8.0, y + h - 24.0 + i as f32 * 14.0, line, 10.5, W::Regular, c.skin.body, H::Left);
             }
         }
         if !spawn && landed {
@@ -238,10 +239,10 @@ impl Island {
 
     /// 任務名稱與底下的模型、所在電腦。`y` 是名稱的基線。
     fn nameplate(&self, c: &Card, who: &Persona, x: f32, y: f32, w: f32) {
-        c.text(x, y, &c.fit(&who.title, 11.5, W::Semibold, w), 11.5, W::Semibold, theme::WHITE, H::Center);
+        c.text(x, y, &c.fit(&who.title, 11.5, W::Semibold, w), 11.5, W::Semibold, c.skin.text, H::Center);
         let model = model_name(&who.model);
         let place = who.home.as_ref().map_or(model.clone(), |h| format!("{model}・{}", h.name));
-        c.text(x, y + 15.0, &c.fit(&place, 10.5, W::Regular, w), 10.5, W::Regular, theme::GRAY, H::Center);
+        c.text(x, y + 15.0, &c.fit(&place, 10.5, W::Regular, w), 10.5, W::Regular, c.skin.gray, H::Center);
     }
 }
 

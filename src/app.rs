@@ -95,6 +95,8 @@ impl App {
 
         let mut island = Island::default();
         island.hide_when_idle = settings.hide_when_idle;
+        island.mine = settings.mine;
+        island.set_theme(settings.theme);
         let mut app = Self { island, demo: None, settings, shell, tray, remote, access: Access::Off, everyone: Everyone::default(), inbox, clock: 0.0, last: Instant::now() };
         if std::env::args().any(|a| a == "--demo") {
             app.start_demo();
@@ -145,6 +147,10 @@ impl App {
                     win::set_autostart(!win::autostart());
                     self.tray.sync_autostart();
                 }
+                Message::Command(Command::Theme) => {
+                    self.end_demo();
+                    self.island.open_studio();
+                }
                 Message::Command(Command::Demo) => self.start_demo(),
                 Message::Command(Command::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             }
@@ -156,6 +162,7 @@ impl App {
         self.end_demo();
         let mut show = demo::Show::new(self.clock);
         std::mem::swap(&mut show.island.library, &mut self.island.library);
+        show.island.set_theme(self.settings.theme);
         self.demo = Some(show);
     }
 
@@ -165,9 +172,13 @@ impl App {
         }
     }
 
-    fn act(&self, action: Action) {
+    fn act(&mut self, action: Action) {
         match action {
             Action::Open(who) if self.demo.is_none() => win::open_thread(&who),
+            Action::Restyle { theme, mine } => {
+                (self.settings.theme, self.settings.mine) = (theme, mine);
+                self.settings.save();
+            }
             Action::Chime(tone) if self.settings.sound => win::play(match tone {
                 Tone::Done => Chime::Done,
                 Tone::Ask => Chime::Ask,
@@ -202,6 +213,7 @@ impl eframe::App for App {
         let pointer = ctx.input(|i| Pointer {
             at: Some(Pos2::new(x as f32 / ppp, y as f32 / ppp)),
             clicked: i.pointer.primary_clicked(),
+            down: i.pointer.primary_down() && win::mouse_down(),
             scroll: i.raw_scroll_delta.x + i.raw_scroll_delta.y,
         });
         let island = match &mut self.demo {

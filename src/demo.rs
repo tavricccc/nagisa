@@ -2,6 +2,7 @@
 use crate::chara::puppet::Mood;
 use crate::island::Island;
 use crate::model::*;
+use crate::skin::PRESETS;
 
 type Cue = (f32, fn(&mut Island));
 
@@ -18,7 +19,7 @@ const fn scene(name: &'static str, at: &'static [f32], hover: Option<(f32, f32)>
     Scene { name, at, hover, cues }
 }
 
-pub static SCENES: [Scene; 21] = [
+pub static SCENES: [Scene; 26] = [
     scene("pill", &[1.5], None, &[(0.0, |i| i.set_snapshot(lone_team()))]),
     scene("solo", &[1.5], None, &[(0.0, |i| i.set_snapshot(first(1)))]),
     scene("split", &[0.8, 0.95, 1.1, 1.3, 2.6], None, &[(0.0, |i| i.set_snapshot(lone_team())), (0.6, |i| i.set_snapshot(sessions()))]),
@@ -28,6 +29,11 @@ pub static SCENES: [Scene; 21] = [
     scene("rest-panel", &[2.0], Some((0.0, 8.0)), &[(0.0, |i| i.set_snapshot(state(vec![])))]),
     scene("panel", &[0.75, 2.6], Some((0.0, 8.0)), &[(0.0, |i| i.set_snapshot(team()))]),
     scene("panel-open", &[1.3, 3.0], Some((-200.0, 110.0)), &[(0.0, |i| i.set_snapshot(team()))]),
+    scene("panel-tick", &[2.75, 3.1, 4.0], Some((-200.0, 110.0)), &[(0.0, |i| i.set_snapshot(team())), (2.6, |i| i.set_snapshot(ticked(team())))]),
+    scene("studio", &[1.5], None, &[(0.0, |i| i.set_snapshot(team())), (0.5, Island::open_studio)]),
+    scene("cloud", &[3.0], Some((-200.0, 110.0)), &[(0.0, |i| { i.set_theme(PRESETS[1].1); i.set_snapshot(team()); })]),
+    scene("sakura-talk", &[1.7], None, &[(0.0, |i| { i.set_theme(PRESETS[3].1); i.set_snapshot(team()); i.push_event(talk(TalkKind::Message)); })]),
+    scene("sea-studio", &[1.5], None, &[(0.0, |i| { i.set_theme(PRESETS[2].1); i.set_snapshot(team()); }), (0.5, Island::open_studio)]),
     scene("panel-doubles", &[3.0], Some((-300.0, 110.0)), &[(0.0, |i| i.set_snapshot(sessions()))]),
     scene("panel-crowd", &[3.0], Some((40.0, 110.0)), &[(0.0, |i| i.set_snapshot(crowd()))]),
     scene("panel-chat", &[2.3, 2.7, 3.2, 4.0], Some((0.0, 6.0)), &[(0.0, |i| i.set_snapshot(team())), (1.8, |i| i.push_event(talk(TalkKind::Message)))]),
@@ -51,7 +57,7 @@ fn away(mut who: Persona) -> Persona {
     who
 }
 
-fn agent(who: Persona, mood: Mood, minutes: i64, plan: Option<(u32, u32, &str)>, steps: &[(Mood, &str, u32)]) -> Agent {
+fn agent(who: Persona, mood: Mood, minutes: i64, todos: (usize, &[&str]), steps: &[(Mood, &str, u32)]) -> Agent {
     let since = chrono::Utc::now().timestamp_millis() - minutes * 60_000;
     let steps: Vec<Step> = steps.iter().map(|(mood, text, times)| Step { mood: *mood, text: (*text).into(), times: *times }).collect();
     let doing = if mood == Mood::Think { "思考中".into() } else { steps[0].text.clone() };
@@ -62,10 +68,18 @@ fn agent(who: Persona, mood: Mood, minutes: i64, plan: Option<(u32, u32, &str)>,
         mood,
         doing,
         since,
-        plan: plan.map(|p| (p.0, p.1)),
-        todo: plan.map(|p| p.2.into()),
+        todos: todos.1.iter().enumerate().map(|(i, text)| Todo { text: (*text).into(), state: progress(i, todos.0) }).collect(),
         steps,
         question: None,
+    }
+}
+
+/// 前 `done` 項已完成，下一項正在做。
+fn progress(i: usize, done: usize) -> Progress {
+    match i.cmp(&done) {
+        std::cmp::Ordering::Less => Progress::Done,
+        std::cmp::Ordering::Equal => Progress::Doing,
+        std::cmp::Ordering::Greater => Progress::Waiting,
     }
 }
 
@@ -101,10 +115,10 @@ fn lone_team() -> Snapshot {
 pub fn team() -> Snapshot {
     use Mood::*;
     state(vec![
-        agent(lead(), Write, 12, Some((3, 5, "把價格表接到新的版型")), &[(Write, "改 index.html", 3), (Read, "讀 pricing.md", 1), (Run, "執行 npm", 2), (Search, "找檔案", 1), (Write, "改 theme.css", 4)]),
-        agent(helper(), Search, 3, None, &[(Search, "上網查資料", 6), (Write, "改 pricing.md", 1)]),
-        agent(tester(), Run, 1, Some((1, 3, "跑整合測試")), &[(Run, "執行 cargo", 2), (Read, "讀 tests.rs", 1)]),
-        agent(who("review", "審查登入流程", "gpt-6.3-astra", None), Think, 26, Some((1, 4, "檢查密碼重設")), &[(Read, "讀 auth.ts", 2), (Search, "找資料", 3)]),
+        agent(lead(), Write, 12, (3, &["讀現在的首頁", "拆出共用版型", "換上新的主視覺", "把價格表接到新的版型", "檢查手機畫面"]), &[(Write, "改 index.html", 3), (Read, "讀 pricing.md", 1), (Run, "執行 npm", 2), (Search, "找檔案", 1), (Write, "改 theme.css", 4)]),
+        agent(helper(), Search, 3, (0, &[]), &[(Search, "上網查資料", 6), (Write, "改 pricing.md", 1)]),
+        agent(tester(), Run, 1, (1, &["跑單元測試", "跑整合測試", "修掉失敗的項目"]), &[(Run, "執行 cargo", 2), (Read, "讀 tests.rs", 1)]),
+        agent(who("review", "審查登入流程", "gpt-6.3-astra", None), Think, 26, (1, &["看登入流程", "檢查密碼重設", "檢查鎖定規則", "整理建議"]), &[(Read, "讀 auth.ts", 2), (Search, "找資料", 3)]),
     ])
 }
 
@@ -113,8 +127,8 @@ fn sessions() -> Snapshot {
     use Mood::*;
     let mut agents = first(3).agents;
     agents.extend([
-        agent(who("s2", "修正登入後跳錯頁", "claude-opus-5-6", None), Run, 7, Some((2, 6, "重現問題")), &[(Run, "執行 pnpm", 1), (Read, "讀 router.ts", 2)]),
-        agent(away(who("s3", "整理相簿備份", "claude-haiku-5-5", None)), Read, 41, None, &[(Read, "讀 backup.log", 1), (Run, "執行 robocopy", 1)]),
+        agent(who("s2", "修正登入後跳錯頁", "claude-opus-5-6", None), Run, 7, (2, &["看錯誤紀錄", "找出跳轉的地方", "重現問題", "修正", "補測試", "寫說明"]), &[(Run, "執行 pnpm", 1), (Read, "讀 router.ts", 2)]),
+        agent(away(who("s3", "整理相簿備份", "claude-haiku-5-5", None)), Read, 41, (0, &[]), &[(Read, "讀 backup.log", 1), (Run, "執行 robocopy", 1)]),
     ]);
     state(agents)
 }
@@ -126,15 +140,23 @@ fn moved(mut s: Snapshot) -> Snapshot {
     s
 }
 
+/// 做完一項待辦。
+fn ticked(mut s: Snapshot) -> Snapshot {
+    for (i, todo) in s.agents[0].todos.iter_mut().enumerate() {
+        todo.state = progress(i, 4);
+    }
+    s
+}
+
 fn crowd() -> Snapshot {
     use Mood::*;
     let mut s = sessions();
-    s.agents.insert(3, agent(painter(), Write, 2, None, &[(Write, "改 hero.svg", 5)]));
-    s.agents.insert(4, agent(who("sub", "把插圖壓小", "claude-haiku-5-5", Some("paint")), Run, 1, None, &[(Run, "執行 svgo", 1)]));
+    s.agents.insert(3, agent(painter(), Write, 2, (0, &[]), &[(Write, "改 hero.svg", 5)]));
+    s.agents.insert(4, agent(who("sub", "把插圖壓小", "claude-haiku-5-5", Some("paint")), Run, 1, (0, &[]), &[(Run, "執行 svgo", 1)]));
     s.agents.extend([
-        agent(who("k", "翻譯說明文件", "kimi-k3", None), Write, 4, Some((8, 14, "第八章")), &[(Write, "改 guide.md", 9)]),
-        agent(who("q", "整理發票", "qwen4-35b", None), Search, 9, None, &[(Search, "找資料", 1)]),
-        agent(who("g", "查當機原因", "grok-5", None), Think, 15, None, &[(Read, "讀 dump.log", 1)]),
+        agent(who("k", "翻譯說明文件", "kimi-k3", None), Write, 4, (1, &["第一章", "第二章", "第三章"]), &[(Write, "改 guide.md", 9)]),
+        agent(who("q", "整理發票", "qwen4-35b", None), Search, 9, (0, &[]), &[(Search, "找資料", 1)]),
+        agent(who("g", "查當機原因", "grok-5", None), Think, 15, (0, &[]), &[(Read, "讀 dump.log", 1)]),
     ]);
     s
 }

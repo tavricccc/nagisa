@@ -63,7 +63,7 @@ fn people_on_another_machine_come_with_details() {
     let (agents, events) = look(&mut w, &mut t3);
     let a = &agents[0];
     assert_eq!((a.who.home.as_ref().unwrap().name.as_str(), a.project.as_str(), a.doing.as_str()), ("書房", "island", "執行 cargo"));
-    assert_eq!((a.plan, a.todo.as_deref()), (Some((1, 3)), Some("跑測試")));
+    assert_eq!(a.todos.iter().map(|t| (t.text.as_str(), t.state)).collect::<Vec<_>>(), [("讀程式", Progress::Done), ("跑測試", Progress::Doing), ("交件", Progress::Waiting)]);
     assert_eq!(a.steps.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["執行 cargo", "改 main.rs", "讀 main.rs"]);
     assert!(events.is_empty() && a.question.is_none());
     // 沒有變化就不再重讀內容。
