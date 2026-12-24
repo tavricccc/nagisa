@@ -104,12 +104,6 @@ pub fn draw(c: &Card, area: Rect, focus: (f32, f32), mood: Mood, t: f32, color: 
                 c.seg((px, py), (px - 1.5, py + 9.0), 1.2, alpha(Color32::from_rgb(140, 190, 235), 0.34));
             }
         }
-        Mood::Sleep => {
-            for i in 0..12 {
-                let twinkle = 0.5 + 0.5 * (t * (0.6 + r(i, 1)) + r(i, 2) * TAU).sin();
-                crate::emote::star(c, x + w * r(i, 3), y + h * 0.75 * r(i, 4), 1.6 + 2.2 * r(i, 5), alpha(mix(c.skin.text, color, 0.15), 0.75 * twinkle));
-            }
-        }
     }
 }
 

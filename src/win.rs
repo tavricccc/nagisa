@@ -3,6 +3,7 @@ use crate::model::Persona;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
@@ -181,13 +182,11 @@ impl Window {
         }
     }
 
+    /// 露面，或從桌面合成裡整個拿掉。
+    /// 不能用 `SW_HIDE`：隱藏的視窗收不到重畫通知，eframe 等不到就會空轉，吃滿一顆核心。
     pub fn show(&self, on: bool) {
-        unsafe { ShowWindow(self.0, if on { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
-    }
-
-    /// 請視窗重畫；藏起來期間的更新要求都不算數，露面時要補一次。
-    pub fn redraw(&self) {
-        unsafe { InvalidateRect(self.0, std::ptr::null(), 0) };
+        let cloak = i32::from(!on);
+        unsafe { DwmSetWindowAttribute(self.0, DWMWA_CLOAK as u32, (&raw const cloak).cast(), size_of_val(&cloak) as u32) };
     }
 
     /// 主螢幕上有全螢幕程式（遊戲、影片）時該讓位。

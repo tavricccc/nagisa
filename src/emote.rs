@@ -10,15 +10,6 @@ const INK: Color32 = Color32::from_rgb(44, 40, 58);
 
 /// `(x, y)` 是對話泡泡的中心；`t` 為秒。
 pub fn draw(c: &Card, x: f32, y: f32, mood: Mood, t: f32, tint: Color32) {
-    if mood == Mood::Sleep {
-        for i in 0..3 {
-            let k = (t * 0.32 + i as f32 / 3.0).fract();
-            let fade = (k * PI).sin();
-            let (dx, dy) = (k * 10.0 + 3.0 * (k * TAU).sin(), 12.0 - k * 26.0);
-            c.text(x + dx - 6.0, y + dy, "z", 9.0 + k * 6.0, W::Bold, alpha(c.skin.text, fade * 0.9), H::Center);
-        }
-        return;
-    }
     if mood == Mood::Fail {
         // 冷汗
         for i in 0..2 {

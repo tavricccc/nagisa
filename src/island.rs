@@ -52,7 +52,7 @@ const JOIN: f32 = 3.2;
 const STIR: f32 = 0.7;
 /// 提示的出場演完、字也打完的時間
 const SETTLE: f32 = 4.0;
-/// 沒有人工作後，膠囊再留幾秒才收起來
+/// 有人做完之後，膠囊再留幾秒才收起來
 const IDLE_STAY: f32 = 5.0;
 const RECENT_KEEP: usize = 3;
 
@@ -143,7 +143,7 @@ pub enum View {
 pub enum Pace {
     /// 整座島收起來了，不必畫
     Gone,
-    /// 膠囊上只有人在睡
+    /// 膠囊上沒有人在工作
     Doze,
     /// 膠囊上有人在忙
     Work,
@@ -174,6 +174,7 @@ pub enum Tone {
 pub struct Rested {
     pub who: Persona,
     pub at: f32,
+    pub failed: bool,
 }
 
 pub struct Island {
@@ -328,7 +329,7 @@ impl Island {
         match event {
             Event::Finished { who, text, failed } => {
                 self.recent.retain(|r| r.who.id != who.id);
-                self.recent.push_front(Rested { who: who.clone(), at: self.t });
+                self.recent.push_front(Rested { who: who.clone(), at: self.t, failed });
                 self.recent.truncate(RECENT_KEEP);
                 let since = self.stage.find(&who.id).map_or(0, |a| a.agent.since);
                 let took = (since > 0).then(|| elapsed(chrono::Utc::now().timestamp_millis() - since));
@@ -421,7 +422,9 @@ impl Island {
         if self.view != View::Pill || !self.stage.actors.is_empty() {
             self.busy_at = t;
         }
-        let hidden = !self.snapshot.online && self.popup.is_none() && self.studio.is_none() || self.hide_when_idle && t - self.busy_at > IDLE_STAY;
+        // 有剛做完的成果才值得多留幾秒，否則直接收起來。
+        let stay = if self.recent.is_empty() { 0.0 } else { IDLE_STAY };
+        let hidden = !self.snapshot.online && self.popup.is_none() && self.studio.is_none() || self.hide_when_idle && t - self.busy_at > stay;
         self.shown.target = if hidden { 0.0 } else { 1.0 };
         for s in [&mut self.w, &mut self.h, &mut self.shown, &mut self.scroll] {
             s.step(dt);
@@ -590,12 +593,6 @@ impl Island {
     fn act(&mut self, who: &Persona, view: View, mood: Mood, face: Pos2, draw: impl FnOnce(&mut Puppet, &mut Library)) {
         let look = self.stage.look(who);
         self.perform(&who.id, look, view, mood, face, draw);
-    }
-
-    /// 沒有人工作時留守的那位。
-    fn act_idle(&mut self, view: View, face: Pos2, draw: impl FnOnce(&mut Puppet, &mut Library)) {
-        let look = Look { figure: &roster::SLEEPY, variant: 0, accent: roster::SLEEPY.theme };
-        self.perform("idle", look, view, Mood::Sleep, face, draw);
     }
 
     fn perform(&mut self, id: &str, look: Look, view: View, mood: Mood, face: Pos2, draw: impl FnOnce(&mut Puppet, &mut Library)) {

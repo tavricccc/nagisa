@@ -19,13 +19,14 @@ const fn scene(name: &'static str, at: &'static [f32], hover: Option<(f32, f32)>
     Scene { name, at, hover, cues }
 }
 
-pub static SCENES: [Scene; 26] = [
+pub static SCENES: [Scene; 27] = [
     scene("pill", &[1.5], None, &[(0.0, |i| i.set_snapshot(lone_team()))]),
     scene("solo", &[1.5], None, &[(0.0, |i| i.set_snapshot(first(1)))]),
     scene("split", &[0.8, 0.95, 1.1, 1.3, 2.6], None, &[(0.0, |i| i.set_snapshot(lone_team())), (0.6, |i| i.set_snapshot(sessions()))]),
     scene("split-speak", &[2.5, 3.2], None, &[(0.0, |i| i.set_snapshot(sessions())), (2.4, |i| i.set_snapshot(moved(sessions())))]),
     scene("split-crowd", &[2.4], None, &[(0.0, |i| i.set_snapshot(crowd()))]),
     scene("rest", &[1.5], None, &[(0.0, |i| i.set_snapshot(state(vec![])))]),
+    scene("result", &[11.0], None, &[(0.0, |i| { i.set_snapshot(first(1)); i.set_snapshot(state(vec![])); i.push_event(finished(false)); })]),
     scene("rest-panel", &[2.0], Some((0.0, 8.0)), &[(0.0, |i| i.set_snapshot(state(vec![])))]),
     scene("panel", &[0.75, 2.6], Some((0.0, 8.0)), &[(0.0, |i| i.set_snapshot(team()))]),
     scene("panel-open", &[1.3, 3.0], Some((-200.0, 110.0)), &[(0.0, |i| i.set_snapshot(team()))]),

@@ -166,7 +166,7 @@ impl Shell {
                 if shown == covered {
                     shown = !covered;
                     window.show(shown);
-                    window.redraw();
+                    self.ctx.request_repaint();
                 }
             }
             if self.covered() {

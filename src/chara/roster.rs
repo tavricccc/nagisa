@@ -52,15 +52,13 @@ figure!(KIMI, "kimi", (150, 156, 222), (300.0, 132.0), 199.0, &[eye(273.0, 149.0
 figure!(GLM, "glm", (112, 168, 214), (318.0, 120.0), 183.0, &[eye(292.0, 140.0, 15.0, 11.0), eye(344.0, 123.0, 15.0, 11.0)]);
 figure!(HUNYUAN, "hunyuan", (214, 72, 72), (335.0, 112.0), 177.0, &[eye(305.0, 122.0, 16.0, 13.0), eye(365.0, 108.0, 16.0, 13.0)]);
 figure!(LLAMA, "llama2", (216, 184, 148), (212.0, 175.0), 247.0, &[eye(183.0, 203.0, 17.0, 11.0), eye(240.0, 187.0, 17.0, 11.0)]);
-// 揉眼睛的 Llama 娘：沒有人在工作時留守。
-figure!(SLEEPY, "llama", (216, 184, 148), (215.0, 172.0), 237.0, &[eye(252.0, 180.0, 17.0, 10.0)]);
 figure!(MIMO, "mimo", (255, 126, 40), (355.0, 205.0), 281.0, &[eye(325.0, 225.0, 17.0, 13.0), eye(388.0, 240.0, 17.0, 13.0)]);
 figure!(MINIMAX, "minimax", (244, 124, 116), (278.0, 135.0), 208.0, &[eye(248.0, 149.0, 17.0, 14.0), eye(305.0, 137.0, 17.0, 14.0)]);
 figure!(MISTRAL, "mistral", (240, 134, 52), (335.0, 145.0), 219.0, &[eye(309.0, 167.0, 16.0, 11.0), eye(367.0, 155.0, 16.0, 11.0)]);
 figure!(SEED, "seed", (92, 168, 246), (290.0, 108.0), 178.0, &[eye(262.0, 123.0, 16.0, 13.0), eye(317.0, 108.0, 16.0, 13.0)]);
 
-pub static ALL: [&Figure; 16] = [
-    &CLAUDE, &GPT, &GEMINI, &DEEPSEEK, &DEEPSEEK_NOTE, &GROK, &QWEN, &KIMI, &GLM, &HUNYUAN, &LLAMA, &SLEEPY, &MIMO, &MINIMAX, &MISTRAL, &SEED,
+pub static ALL: [&Figure; 15] = [
+    &CLAUDE, &GPT, &GEMINI, &DEEPSEEK, &DEEPSEEK_NOTE, &GROK, &QWEN, &KIMI, &GLM, &HUNYUAN, &LLAMA, &MIMO, &MINIMAX, &MISTRAL, &SEED,
 ];
 
 /// 由模型名稱挑立繪；看不出來才參考提供者。`helper` 表示它是別人派出來的隊友。

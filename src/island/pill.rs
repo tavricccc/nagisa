@@ -1,7 +1,6 @@
 //! 收合時的膠囊。同時有好幾組人在忙時，其他組會像水滴一樣從主膠囊分裂出去；
 //! 換動作的那一滴會短暫撐開，把話說完再縮回來。
 use super::*;
-use crate::emote;
 use crate::upstream::anim::{ease_in_out, ease_out_cubic, lerp};
 use crate::upstream::paint::{alpha, check, H};
 use crate::upstream::theme::W;
@@ -63,6 +62,10 @@ fn seats(actors: &[Actor], range: Range<usize>, max: usize) -> (f32, Vec<Seat>, 
         out.push(Seat { index: i, x: x - r * here, r: r * here });
     }
     (x, out, hidden)
+}
+
+fn result(failed: bool) -> &'static str {
+    if failed { "沒有做成" } else { "完成了" }
 }
 
 /// 中文字寬固定、英數約六成，不需要字型就能估寬，實際繪製再依寬度截斷。
@@ -171,7 +174,10 @@ impl Island {
     }
 
     pub(super) fn pill_size(&self) -> Vec2 {
-        let Some(group) = self.main_group() else { return Vec2::new(64.0, 32.0) };
+        let Some(group) = self.main_group() else {
+            let w = self.recent.front().map_or(64.0, |r| 7.0 + AVATAR * 2.0 + 10.0 + text_width(result(r.failed)) + 16.0);
+            return Vec2::new(w, PILL_H);
+        };
         let (end, _, hidden) = seats(&self.stage.actors, group, MAIN_MAX);
         let extra = if hidden > 0 { 24.0 } else { 0.0 };
         Vec2::new(end + extra + 10.0 + text_width(&self.line.now).min(190.0) + 16.0, PILL_H)
@@ -309,15 +315,30 @@ impl Island {
         }
     }
 
+    /// 都做完了：剛收工的人和結果再留幾秒。
+    fn paint_result(&mut self, c: &Card) {
+        let Some(last) = self.recent.front() else { return };
+        let (who, failed) = (last.who.clone(), last.failed);
+        let (x, y) = (7.0 + AVATAR, PILL_H / 2.0 - 1.0);
+        let accent = self.stage.look(&who).accent;
+        self.act(&who, View::Pill, Mood::Listen, c.pos(x, y), |p, lib| {
+            c.circle(x, y, AVATAR, mix(accent, c.skin.base, 0.62));
+            p.draw_avatar(&c.painter, lib, c.pos(x, y), AVATAR, AVATAR, Color32::WHITE);
+        });
+        let color = if failed { c.skin.red } else { c.skin.green };
+        c.ring_centered(x, y, AVATAR + 1.4, 2.0, color);
+        c.centered_text(x + AVATAR + 10.0, y, result(failed), 12.0, W::Semibold, color, H::Left);
+    }
+
+    /// 一直沒有人工作，而使用者又選擇不隱藏。
+    fn paint_nobody(&self, c: &Card) {
+        c.circle(32.0, PILL_H / 2.0 - 1.0, 3.0, c.skin.dim);
+    }
+
     pub(super) fn paint_pill(&mut self, c: &Card) {
         let t = self.t;
         let Some(group) = self.main_group() else {
-            let center = Pos2::new(20.0, 15.5);
-            self.act_idle(View::Pill, c.pos(center.x, center.y), |p, lib| {
-                c.circle(center.x, center.y, 12.0, mix(c.skin.base, roster::SLEEPY.theme, 0.28));
-                p.draw_avatar(&c.painter, lib, c.pos(center.x, center.y), 12.0, 12.0, Color32::WHITE);
-            });
-            emote::draw(c, 45.0, 17.0, Mood::Sleep, t, c.skin.text);
+            if self.recent.is_empty() { self.paint_nobody(c) } else { self.paint_result(c) }
             return;
         };
         let (end, seats, hidden) = seats(&self.stage.actors, group, MAIN_MAX);

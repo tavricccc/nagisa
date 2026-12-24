@@ -31,7 +31,6 @@ pub enum Mood {
     Ask,
     Done,
     Fail,
-    Sleep,
     /// 對話中的聽眾
     Listen,
 }
@@ -156,10 +155,6 @@ fn pose(mood: Mood, t: f32) -> Pose {
             p.tilt = 0.085 + 0.008 * wave(3.4);
             p.hop = -10.0;
             p.lids = Lids::Half;
-        }
-        Mood::Sleep => {
-            p.tilt = 0.09 + 0.02 * wave(0.12);
-            p.lids = Lids::Closed;
         }
         Mood::Listen => {
             p.tilt = 0.03 * wave(0.5);
@@ -401,7 +396,7 @@ impl<'a> Bend<'a> {
         Self {
             puppet,
             width,
-            breath: (puppet.t * if puppet.mood == Mood::Sleep { 1.3 } else { 2.0 }).sin(),
+            breath: (puppet.t * 2.0).sin(),
             squash: (puppet.hop.vel * 0.00008).clamp(-0.03, 0.04),
             lean: egui::emath::Rot2::from_angle(puppet.lean.pos),
             lid: puppet.lid.pos.clamp(0.0, 1.0),

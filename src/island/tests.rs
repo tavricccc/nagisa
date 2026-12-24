@@ -287,6 +287,35 @@ fn the_todo_list_points_at_the_step_in_progress() {
 }
 
 #[test]
+fn nothing_to_show_means_no_waiting_around() {
+    let (mut i, mut t) = (Island { hide_when_idle: true, ..Default::default() }, 0.0);
+    i.set_snapshot(state(vec![agent("a", None)]));
+    run(&mut i, &mut t, 2.0, None);
+    // 使用者自己按停：沒有成果，也不會彈提示
+    i.set_snapshot(state(vec![]));
+    run(&mut i, &mut t, 2.0, None);
+    assert!(i.concealed());
+}
+
+#[test]
+fn updates_slow_down_once_nothing_moves() {
+    let (mut i, mut t) = (Island { hide_when_idle: true, ..Default::default() }, 0.0);
+    i.set_snapshot(state(vec![agent("a", None)]));
+    run(&mut i, &mut t, 3.0, None);
+    assert_eq!(i.pace(), Pace::Work);
+    run(&mut i, &mut t, 0.3, TOP);
+    assert_eq!(i.pace(), Pace::Full, "正在展開");
+    run(&mut i, &mut t, 3.0, TOP);
+    assert_eq!((i.view(), i.pace()), (View::Panel, Pace::Calm), "滑鼠停著不動");
+    run(&mut i, &mut t, 0.1, TOP.map(|p| p + Vec2::new(5.0, 0.0)));
+    assert_eq!(i.pace(), Pace::Full, "滑鼠一動就要跟手");
+    run(&mut i, &mut t, 2.0, None);
+    i.set_snapshot(state(vec![]));
+    run(&mut i, &mut t, 3.0, None);
+    assert_eq!(i.pace(), Pace::Gone);
+}
+
+#[test]
 fn the_last_result_shrinks_lingers_then_leaves_until_someone_works_again() {
     let (mut i, mut t) = (Island { hide_when_idle: true, ..Default::default() }, 0.0);
     i.set_snapshot(state(vec![agent("a", None)]));

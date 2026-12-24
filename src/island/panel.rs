@@ -187,7 +187,7 @@ impl Island {
                 look: self.stage.look(&who),
                 who,
                 project: String::new(),
-                mood: Mood::Sleep,
+                mood: Mood::Listen,
                 doing: format!("{}前完成", elapsed(((self.t - at) * 1000.0) as i64)),
                 before: String::new(),
                 changed: f32::NEG_INFINITY,
@@ -231,7 +231,7 @@ impl Island {
 
     pub(super) fn panel_size(&self, goal: bool) -> Vec2 {
         if self.stage.actors.is_empty() && self.recent.is_empty() {
-            return Vec2::new(300.0, 128.0);
+            return Vec2::new(PANEL_MIN, 64.0);
         }
         let w = (self.row_width(goal) + PAD * 2.0).clamp(self.floor.max(PANEL_MIN), PANEL_MAX);
         Vec2::new(w, PAD + CARD_H + PAD)
@@ -242,12 +242,7 @@ impl Island {
         let size = self.panel_size(false);
         self.spots.clear();
         if tiles.is_empty() {
-            ambience::draw(c, Rect::from_min_size(Pos2::ZERO, egui::vec2(size.x, size.y)), (74.0, 74.0), Mood::Sleep, self.t, c.skin.text, 7);
-            let face = c.pos(74.0, 74.0);
-            let stand = Stand { face, scale: 0.40, bake: 0.40, tint: Color32::WHITE, mask: self.frame, fade: None };
-            self.act_idle(View::Panel, face, |p, lib| p.draw(&c.painter, lib, stand));
-            emote::draw(c, 118.0, 34.0, Mood::Sleep, self.t, c.skin.text);
-            c.text(142.0, 70.0, "大家都在休息", 15.0, W::Bold, c.skin.text, H::Left);
+            c.centered_text(size.x / 2.0, size.y / 2.0, "沒有人在工作", 14.0, W::Semibold, c.skin.body, H::Center);
             return;
         }
         let row = self.row_width(false);
@@ -330,7 +325,6 @@ impl Island {
         let accent = if tile.asking { theme::YELLOW } else { tile.look.accent };
         let hover = self.hovered(c, x, y, w, h);
         let lift = c.painter.ctx().animate_bool_with_time(egui::Id::new(("tile", &tile.who.id)), hover, 0.14);
-        let resting = tile.mood == Mood::Sleep;
         let night = c.skin.raised;
         let top = y + PEEK;
         let mask = Mask { rect: c.rect(x, y, w, h), radius: 16.0 * c.s };
@@ -349,11 +343,10 @@ impl Island {
         ambience::draw(&c.shifted(sway, 0.0), sky, local, tile.mood, t + (seed % 97) as f32, accent, seed);
 
         let face = c.pos(local.0, local.1);
-        let tint = if resting { Color32::from_gray(190) } else { Color32::WHITE };
         let cut = Mask { rect: c.rect(x, y, card.min(w), h), radius: 16.0 * c.s };
         // 攤開時人物右側淡出，頭髮和裙襬才不會壓到旁邊的字。
         let fade = (tile.open > 0.02).then(|| (c.pos(x + card - 14.0, 0.0).x, c.pos(x + card + 4.0, 0.0).x));
-        let stand = Stand { face, scale: scale * c.s, bake: 0.36, tint, mask: cut, fade };
+        let stand = Stand { face, scale: scale * c.s, bake: 0.36, tint: Color32::WHITE, mask: cut, fade };
         let mood = match self.partner(&tile.who.id) {
             Some((_, true, age)) if age < 2.6 => Mood::Talk,
             Some((_, false, age)) if (LAND..2.6).contains(&age) => Mood::Listen,
