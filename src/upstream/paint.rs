@@ -4,6 +4,7 @@
 //! 切页时旧页用 `live = false` 的画布绘制，只画不响应点击，也不会和新页抢 id。
 
 use super::theme::{font, W};
+use crate::memo::memo;
 use eframe::egui::{self, Color32, FontId, Id, Pos2, Rect, Response, Sense, Stroke, Vec2};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -120,6 +121,13 @@ impl<'a> Card<'a> {
     }
     /// 超宽时末尾加省略号。
     pub fn fit(&self, t: &str, size: f32, w: W, max_w: f32) -> String {
+        memo(self.ui.ctx(), ("fit", t, w, self.text_key(size, max_w)), || self.fit_now(t, size, w, max_w))
+    }
+    /// 除了文字本身，還有哪些數字會影響排版結果。
+    fn text_key(&self, size: f32, max_w: f32) -> [u32; 4] {
+        [size, max_w, self.s, self.ui.ctx().pixels_per_point()].map(f32::to_bits)
+    }
+    fn fit_now(&self, t: &str, size: f32, w: W, max_w: f32) -> String {
         if self.text_w(t, size, w) <= max_w {
             return t.to_owned();
         }
@@ -138,7 +146,10 @@ impl<'a> Card<'a> {
     }
 
     /// 按宽度折行，最多 `max_lines` 行，还有剩余内容时最后一行加省略号。
-    pub fn wrap(&self, t: &str, size: f32, w: W, max_w: f32, max_lines: usize) -> Vec<String> {
+    pub fn wrap(&self, t: &str, size: f32, w: W, max_w: f32, max_lines: usize) -> std::sync::Arc<Vec<String>> {
+        memo(self.ui.ctx(), ("wrap", t, w, max_lines, self.text_key(size, max_w)), || self.wrap_now(t, size, w, max_w, max_lines).into())
+    }
+    fn wrap_now(&self, t: &str, size: f32, w: W, max_w: f32, max_lines: usize) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let mut cur = String::new();
         let mut used = 0usize;
@@ -194,9 +205,13 @@ impl<'a> Card<'a> {
     /// 以半径为中线的圆环描边，和 arc 同一套几何。
     /// egui 的 circle_stroke 把线宽整段画在半径外侧，和圆弧叠放时会错开半个线宽。
     pub fn ring_centered(&self, x: f32, y: f32, r: f32, width: f32, color: Color32) {
-        let n = 96;
+        let n = self.round(r, 0.02);
         let v: Vec<Pos2> = (0..n).map(|i| {let a = TAU * i as f32 / n as f32; self.pos(x + r * a.cos(), y + r * a.sin())}).collect();
         self.painter.add(egui::Shape::closed_line(v, Stroke::new(width * self.s, color)));
+    }
+    /// 半徑 `r` 的圓要切幾段，才能讓誤差小於 `error` 點；小圓不必切得和大圓一樣細。
+    fn round(&self, r: f32, error: f32) -> usize {
+        (PI / (2.0 * error / (r.abs() * self.s).max(0.1)).sqrt()).clamp(16.0, 96.0) as usize
     }
     pub fn seg(&self, a: (f32, f32), b: (f32, f32), width: f32, color: Color32) {
         self.painter.line_segment([self.pos(a.0, a.1), self.pos(b.0, b.1)], Stroke::new(width * self.s, color));
@@ -222,7 +237,7 @@ impl<'a> Card<'a> {
     }
     /// 圆弧描边（角度单位弧度，0 = 正右，顺时针为正）。
     pub fn arc(&self, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, width: f32, color: Color32) {
-        let n = (((a1 - a0).abs() / TAU) * 96.0).ceil().max(2.0) as usize;
+        let n = (((a1 - a0).abs() / TAU) * self.round(r, 0.02) as f32).ceil().max(2.0) as usize;
         let pts: Vec<(f32, f32)> = (0..=n)
             .map(|i| {
                 let a = a0 + (a1 - a0) * i as f32 / n as f32;
@@ -236,7 +251,8 @@ impl<'a> Card<'a> {
         let mut mesh = egui::Mesh::default();
         let c = self.pos(cx, cy);
         mesh.colored_vertex(c, color);
-        let n = 48;
+        // 外緣是透明的，切粗一點看不出來。
+        let n = self.round(r, 0.06).min(48);
         for i in 0..=n {
             let a = i as f32 / n as f32 * TAU;
             // 中间加一圈 45% 处的半透明，近似高斯衰减
@@ -252,35 +268,38 @@ impl<'a> Card<'a> {
         self.painter.add(egui::Shape::mesh(mesh));
     }
     /// 圆角竖直渐变，沿用 egui 的边缘抗锯齿。
-    pub fn vgrad(&self, x: f32, y: f32, w: f32, h: f32, radius:f32, top: Color32, bottom: Color32) {
-        let r = self.rect(x, y, w, h);
-        let shapes=vec![egui::epaint::ClippedShape{clip_rect:self.painter.clip_rect(),shape:egui::Shape::rect_filled(r,radius*self.s,Color32::WHITE)}];
-        for primitive in self.ui.ctx().tessellate(shapes,self.ui.ctx().pixels_per_point()) {
-            if let egui::epaint::Primitive::Mesh(mut mesh)=primitive.primitive {
-                mesh.texture_id=egui::TextureId::default();
-                for vertex in &mut mesh.vertices {
-                    let t=((vertex.pos.y-r.top())/r.height()).clamp(0.0,1.0);
-                    vertex.color=alpha(mix(top,bottom,t),vertex.color.a() as f32/255.0);
-                }
-                self.painter.add(egui::Shape::mesh(mesh));
-            }
-        }
+    pub fn vgrad(&self, x: f32, y: f32, w: f32, h: f32, radius: f32, top: Color32, bottom: Color32) {
+        self.gradient(self.rect(x, y, w, h), radius, top, bottom, true);
     }
     /// 圆角水平渐变（左 → 右），同样沿用 egui 的边缘抗锯齿。
-    pub fn hgrad(&self, x: f32, y: f32, w: f32, h: f32, radius:f32, left: Color32, right: Color32) {
-        if w <= 0.0 {return;}
-        let r = self.rect(x, y, w, h);
-        let shapes=vec![egui::epaint::ClippedShape{clip_rect:self.painter.clip_rect(),shape:egui::Shape::rect_filled(r,radius*self.s,Color32::WHITE)}];
-        for primitive in self.ui.ctx().tessellate(shapes,self.ui.ctx().pixels_per_point()) {
-            if let egui::epaint::Primitive::Mesh(mut mesh)=primitive.primitive {
-                mesh.texture_id=egui::TextureId::default();
-                for vertex in &mut mesh.vertices {
-                    let t=((vertex.pos.x-r.left())/r.width()).clamp(0.0,1.0);
-                    vertex.color=alpha(mix(left,right,t),vertex.color.a() as f32/255.0);
-                }
-                self.painter.add(egui::Shape::mesh(mesh));
-            }
+    pub fn hgrad(&self, x: f32, y: f32, w: f32, h: f32, radius: f32, left: Color32, right: Color32) {
+        if w > 0.0 {
+            self.gradient(self.rect(x, y, w, h), radius, left, right, false);
         }
+    }
+    fn gradient(&self, r: Rect, radius: f32, from: Color32, to: Color32, down: bool) {
+        let (ctx, clip) = (self.ui.ctx(), self.painter.clip_rect());
+        let ppp = ctx.pixels_per_point();
+        // 裁切範圍只決定要不要整塊略過，不影響網格長相。
+        if !clip.intersects(r) {
+            return;
+        }
+        let key = ("gradient", [r.min.x, r.min.y, r.max.x, r.max.y, radius * self.s, ppp].map(f32::to_bits), from, to, down);
+        let mesh = memo(ctx, key, || {
+            let shape = egui::Shape::rect_filled(r, radius * self.s, Color32::WHITE);
+            let mut out = egui::Mesh::default();
+            for primitive in ctx.tessellate(vec![egui::epaint::ClippedShape { clip_rect: Rect::EVERYTHING, shape }], ppp) {
+                let egui::epaint::Primitive::Mesh(mut mesh) = primitive.primitive else { continue };
+                mesh.texture_id = egui::TextureId::default();
+                for v in &mut mesh.vertices {
+                    let t = if down { (v.pos.y - r.top()) / r.height() } else { (v.pos.x - r.left()) / r.width() };
+                    v.color = alpha(mix(from, to, t.clamp(0.0, 1.0)), v.color.a() as f32 / 255.0);
+                }
+                out.append(mesh);
+            }
+            std::sync::Arc::new(out)
+        });
+        self.painter.add(egui::Shape::Mesh(mesh));
     }
     /// 虚线圆角框；`phase` 让虚线沿边「流动」。
     pub fn dashed(&self, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, color: Color32, phase: f32) {

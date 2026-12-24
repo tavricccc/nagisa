@@ -89,6 +89,13 @@ impl Fluid {
                 self.glow.1 += dy * k;
                 self.glow_a += (1.0 - self.glow_a) * (dt * 5.5).clamp(0.0, 1.0);
                 self.glow_moving = dx.abs() + dy.abs() > 0.35;
+                // 差不到半點就直接到位：之後每一幀都一模一樣，畫好的底色可以重用。
+                if !self.glow_moving {
+                    self.glow = (tx, ty);
+                }
+                if self.glow_a > 0.996 {
+                    self.glow_a = 1.0;
+                }
             }
             None => {
                 self.glow_a += (0.0 - self.glow_a) * (dt * 6.5).clamp(0.0, 1.0);
@@ -183,6 +190,12 @@ impl Fluid {
         let base = 54.0 + (36.0 - 54.0) * expand;
         let drop = (4.0 + 10.0 * expand) * v.clamp(0.0, 1.0);
         (base - drop).clamp(18.0, 80.0)
+    }
+
+    /// 會影響 [`Self::compose`] 結果的狀態；兩次相同就代表顏色都不會變。
+    pub fn state(&self) -> [f32; 9] {
+        let [r, g, b] = self.tint_now();
+        [r, g, b, self.glow.0, self.glow.1, self.glow_a, self.seek_xy.0, self.seek_xy.1, self.seek_a]
     }
 
     // ---------- 合成 ----------

@@ -3,6 +3,7 @@
 use crate::chara::puppet::{Library, Mood, Puppet, Stand};
 use crate::chara::roster::{self, Figure};
 use crate::mask::Mask;
+use crate::memo::memo;
 use crate::model::*;
 use crate::skin::{Skin, Theme};
 use crate::upstream::anim::{approach, smoothstep, Spring};
@@ -613,8 +614,13 @@ impl Island {
             let tinted = if skin.light() { base } else { mix(base, Color32::from_rgb(over.r(), over.g(), over.b()), 0.30 * open) };
             mix(tinted, glow, v * v * (0.10 * open + 0.16 * pulse))
         };
-        let mesh = shape::shade_mesh(rect, shape::sections(rect, flare, flare_h, radius), feather, &shade);
-        painter.add(egui::Shape::mesh(mesh));
+        // 只有展開的深色島有左右不同的光。
+        let across = open > 0.0 && !skin.light();
+        let place = [rect.left(), rect.top(), rect.right(), rect.bottom(), feather, pulse].map(f32::to_bits);
+        let light = self.fluid.state().map(f32::to_bits);
+        let key = ("glass", place, light, skin.base, skin.raised);
+        let mesh = memo(&ctx, key, || std::sync::Arc::new(shape::shade_mesh(rect, shape::sections(rect, flare, flare_h, radius), feather, across, &shade)));
+        painter.add(egui::Shape::Mesh(mesh));
 
         // 內容固定以目標尺寸排版、置中，島體變形時像從後面露出來。
         let clip = Rect::from_min_max(Pos2::new(rect.left() + 1.0, rect.top()), rect.max - Vec2::new(1.0, 1.0));

@@ -350,35 +350,30 @@ fn densify(rows: Vec<(f32, f32, f32)>) -> Vec<(f32, f32, f32)> {
     out
 }
 
+/// `across` 為假表示顏色左右一致，橫向就不必細切。
 pub fn shade_mesh(
     rect: Rect,
     rows: Vec<(f32,f32,f32)>,
     feather: f32,
+    across: bool,
     shade: &dyn Fn(f32, f32) -> Color32,
 ) -> egui::Mesh {
     let rows = densify(rows);
-    let cols = ((rect.width() / COL_STEP).ceil() as usize).clamp(COLS_MIN, COLS_MAX);
+    let cols = if across { ((rect.width() / COL_STEP).ceil() as usize).clamp(COLS_MIN, COLS_MAX) } else { 1 };
     let mut mesh = egui::Mesh::default();
-    mesh.vertices.reserve(rows.len() * cols * 4);
-    mesh.indices.reserve(rows.len() * cols * 6);
-    // 1) 二维网格：每行横向切 cols 段，四个角各自取色，光斑才不会跨行被抹平
-    for w in rows.windows(2) {
-        let (ya, la, ra) = w[0];
-        let (yb, lb, rb) = w[1];
-        for i in 0..cols {
-            let t0 = i as f32 / cols as f32;
-            let t1 = (i + 1) as f32 / cols as f32;
-            let ax0 = la + (ra - la) * t0;
-            let ax1 = la + (ra - la) * t1;
-            let bx0 = lb + (rb - lb) * t0;
-            let bx1 = lb + (rb - lb) * t1;
-            let id = mesh.vertices.len() as u32;
-            mesh.colored_vertex(Pos2::new(ax0, ya), shade(ax0, ya));
-            mesh.colored_vertex(Pos2::new(ax1, ya), shade(ax1, ya));
-            mesh.colored_vertex(Pos2::new(bx1, yb), shade(bx1, yb));
-            mesh.colored_vertex(Pos2::new(bx0, yb), shade(bx0, yb));
-            mesh.add_triangle(id, id + 1, id + 2);
-            mesh.add_triangle(id, id + 2, id + 3);
+    mesh.vertices.reserve(rows.len() * (cols + 1 + 8));
+    mesh.indices.reserve(rows.len() * (cols + 2) * 6);
+    // 1) 二维网格：每行横向切 cols 段，各顶点各自取色，光斑才不会跨行被抹平；相邻格子共用顶点
+    for (j, &(y, l, r)) in rows.iter().enumerate() {
+        for i in 0..=cols {
+            let x = l + (r - l) * i as f32 / cols as f32;
+            mesh.colored_vertex(Pos2::new(x, y), shade(x, y));
+            if i > 0 && j > 0 {
+                let d = (j * (cols + 1) + i) as u32;
+                let up = d - cols as u32 - 1;
+                mesh.add_triangle(up - 1, up, d);
+                mesh.add_triangle(up - 1, d, d - 1);
+            }
         }
     }
     // 2) 外轮廓羽化带（不含顶边）：外沿保持同色但完全透明

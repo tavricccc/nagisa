@@ -7,6 +7,7 @@ pub mod emote;
 pub mod feed;
 pub mod island;
 pub mod mask;
+pub mod memo;
 pub mod model;
 pub mod remote;
 pub mod settings;

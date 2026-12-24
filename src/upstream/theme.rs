@@ -11,7 +11,7 @@ pub const GRAY: Color32 = Color32::from_rgb(178, 178, 186);
 pub const DIM: Color32 = Color32::from_rgb(142, 142, 153);
 
 /// 字重檔位。
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum W {
     Regular,
     Semibold,

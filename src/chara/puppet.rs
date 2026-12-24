@@ -299,9 +299,13 @@ impl Puppet {
         let mut mesh = Mesh::with_texture(sheet.texture.id());
         mesh.reserve_vertices(xs.len() * ys.len());
         mesh.reserve_triangles((xs.len() - 1) * (ys.len() - 1) * 2);
+        let bend = Bend::new(self, sheet.width);
+        let cols: Vec<Col> = xs.iter().map(|&x| bend.col(x)).collect();
         for &y in &ys {
-            for &x in &xs {
-                let v = self.warp(Pos2::new(x, y), sheet.width) - self.figure.face;
+            let row = bend.row(y);
+            for col in &cols {
+                let x = col.x;
+                let v = bend.at(&row, col) - self.figure.face;
                 let pos = face + Vec2::new(v.x * self.side(), v.y) * scale;
                 let color = fade.map_or(tint, |(a, b)| tint.gamma_multiply(1.0 - smoothstep(a, b, pos.x)));
                 mesh.vertices.push(egui::epaint::Vertex { pos, uv: Pos2::new(x / sheet.width, y / IMAGE_H), color });
@@ -356,35 +360,95 @@ impl Puppet {
         }
     }
 
-    /// 原圖座標 → 變形後的原圖座標。
-    fn warp(&self, mut p: Pos2, width: f32) -> Pos2 {
-        let f = self.figure;
-        let rest = p;
-        for eye in f.eyes {
-            p.y += lid_shift(eye, rest, self.lid.pos.clamp(0.0, 1.0), self.curve);
+    /// 原圖座標 → 變形後的原圖座標。整張網格要用時，改用 [`Bend`] 免得每個點都重算。
+    fn warp(&self, p: Pos2, width: f32) -> Pos2 {
+        let bend = Bend::new(self, width);
+        bend.at(&bend.row(p.y), &bend.col(p.x))
+    }
+}
+
+/// 這一刻的變形。只跟橫列或直行有關的部分先各算一次，網格上的點再合起來。
+struct Bend<'a> {
+    puppet: &'a Puppet,
+    width: f32,
+    breath: f32,
+    squash: f32,
+    lean: egui::emath::Rot2,
+    lid: f32,
+}
+
+struct Row {
+    y: f32,
+    /// 髮絲、裙襬在這個高度擺多少
+    loose: f32,
+    /// 微風相位的 (sin, cos)
+    breeze: (f32, f32),
+    chest: f32,
+    /// 胸口左右撐開的比例
+    swell: f32,
+    head: egui::emath::Rot2,
+}
+
+struct Col {
+    x: f32,
+    loose: f32,
+    breeze: (f32, f32),
+    lift: f32,
+}
+
+impl<'a> Bend<'a> {
+    fn new(puppet: &'a Puppet, width: f32) -> Self {
+        Self {
+            puppet,
+            width,
+            breath: (puppet.t * if puppet.mood == Mood::Sleep { 1.3 } else { 2.0 }).sin(),
+            squash: (puppet.hop.vel * 0.00008).clamp(-0.03, 0.04),
+            lean: egui::emath::Rot2::from_angle(puppet.lean.pos),
+            lid: puppet.lid.pos.clamp(0.0, 1.0),
         }
-        // 髮絲、尾巴、裙襬：離身體中線越遠擺得越多，臉附近保持不動。
-        let side = (rest.x - f.face.x) / (width * 0.5);
-        let loose = smoothstep(0.32, 1.0, side.abs()) * smoothstep(f.chin - 60.0, f.chin + 220.0, rest.y);
-        let breeze = (self.t * 1.15 + rest.y * 0.0085 + side * 0.8).sin();
-        p.x += loose * (7.5 * breeze + 46.0 * self.drift.pos);
-        p.y += loose * 3.0 * (self.t * 0.9 + rest.x * 0.01).cos();
+    }
+
+    fn row(&self, y: f32) -> Row {
+        let chin = self.puppet.figure.chin;
         // 呼吸：胸口起伏，連帶把頭輕輕托高。
-        let breath = (self.t * if self.mood == Mood::Sleep { 1.3 } else { 2.0 }).sin();
-        let chest = 1.0 - smoothstep(f.chin + 40.0, f.chin + 330.0, rest.y);
-        p.y -= breath * 3.0 * chest;
-        p.x += (rest.x - f.face.x) * 0.006 * breath * chest * smoothstep(f.chin - 10.0, f.chin + 90.0, rest.y);
+        let chest = 1.0 - smoothstep(chin + 40.0, chin + 330.0, y);
         // 點頭：下巴以上整塊轉，肩膀以下不動，中間平滑過渡。
-        let head = 1.0 - smoothstep(f.chin - 8.0, f.chin + 120.0, rest.y);
+        let head = 1.0 - smoothstep(chin - 8.0, chin + 120.0, y);
+        Row {
+            y,
+            loose: smoothstep(chin - 60.0, chin + 220.0, y),
+            breeze: (self.puppet.t * 1.15 + y * 0.0085).sin_cos(),
+            chest,
+            swell: 0.006 * self.breath * chest * smoothstep(chin - 10.0, chin + 90.0, y),
+            head: egui::emath::Rot2::from_angle(self.puppet.tilt.pos * head),
+        }
+    }
+
+    fn col(&self, x: f32) -> Col {
+        // 髮絲、尾巴、裙襬：離身體中線越遠擺得越多，臉附近保持不動。
+        let side = (x - self.puppet.figure.face.x) / (self.width * 0.5);
+        Col { x, loose: smoothstep(0.32, 1.0, side.abs()), breeze: (side * 0.8).sin_cos(), lift: (self.puppet.t * 0.9 + x * 0.01).cos() }
+    }
+
+    fn at(&self, row: &Row, col: &Col) -> Pos2 {
+        let f = self.puppet.figure;
+        let rest = Pos2::new(col.x, row.y);
+        let mut p = rest;
+        for eye in f.eyes {
+            p.y += lid_shift(eye, rest, self.lid, self.puppet.curve);
+        }
+        let loose = row.loose * col.loose;
+        let breeze = row.breeze.0 * col.breeze.1 + row.breeze.1 * col.breeze.0;
+        p.x += loose * (7.5 * breeze + 46.0 * self.puppet.drift.pos);
+        p.y += loose * 3.0 * col.lift;
+        p.y -= self.breath * 3.0 * row.chest;
+        p.x += (rest.x - f.face.x) * row.swell;
         let neck = Pos2::new(f.face.x, f.chin + 26.0);
-        p = neck + egui::emath::Rot2::from_angle(self.tilt.pos * head) * (p - neck);
+        p = neck + row.head * (p - neck);
         // 全身傾斜、跳躍與落地擠壓。
         let feet = Pos2::new(f.face.x, IMAGE_H);
-        let squash = (self.hop.vel * 0.00008).clamp(-0.03, 0.04);
-        let mut v = egui::emath::Rot2::from_angle(self.lean.pos) * (p - feet);
-        v = Vec2::new(v.x * (1.0 - squash), v.y * (1.0 + squash));
-        v.y -= self.hop.pos;
-        feet + v
+        let v = self.lean * (p - feet);
+        feet + Vec2::new(v.x * (1.0 - self.squash), v.y * (1.0 + self.squash) - self.puppet.hop.pos)
     }
 }
 

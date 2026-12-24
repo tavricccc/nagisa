@@ -28,10 +28,12 @@ impl Mask {
         let mut out = Mesh::with_texture(mesh.texture_id);
         out.vertices.clone_from(&mesh.vertices);
         // 先算每個頂點在不在裡面；整顆在內或在外的三角形不必細裁。
+        let (r, sides) = (self.radius.min(self.rect.width() / 2.0).max(0.0), self.rect.left()..=self.rect.right());
+        let clear = |p: Pos2| sides.contains(&p.x) && p.y <= self.rect.bottom() - r;
         let outside: Vec<u32> = mesh
             .vertices
             .iter()
-            .map(|v| planes.iter().enumerate().filter(|(_, p)| v.pos.x * p.0 + v.pos.y * p.1 > p.2).fold(0, |bits, (i, _)| bits | 1 << i))
+            .map(|v| if clear(v.pos) { 0 } else { planes.iter().enumerate().filter(|(_, p)| v.pos.x * p.0 + v.pos.y * p.1 > p.2).fold(0, |bits, (i, _)| bits | 1 << i) })
             .collect();
         for tri in mesh.indices.as_chunks::<3>().0 {
             let bits = [outside[tri[0] as usize], outside[tri[1] as usize], outside[tri[2] as usize]];
