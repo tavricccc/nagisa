@@ -2,7 +2,8 @@
 use crate::demo;
 use crate::feed::{self, Update};
 use crate::island::{Action, Island, Pace, Pointer, Tone, CANVAS};
-use crate::model::{Agent, Snapshot};
+use crate::model::{Agent, Snapshot, Track};
+use crate::music::Music;
 use crate::remote::{Access, Remote, Report};
 use crate::settings::Settings;
 use crate::shell::{Layout, Shell};
@@ -18,6 +19,7 @@ use std::time::{Duration, Instant};
 enum Message {
     Feed(Box<Update>),
     Remote(Report),
+    Music(Option<Track>),
     Command(Command),
 }
 
@@ -42,6 +44,7 @@ struct App {
     shell: Arc<Shell>,
     tray: Tray,
     remote: Remote,
+    music: Music,
     access: Access,
     everyone: Everyone,
     inbox: Receiver<Message>,
@@ -88,6 +91,12 @@ impl App {
             wake.wake();
         });
         let settings = Settings::load();
+        let (music_send, wake) = (send.clone(), shell.clone());
+        let music = Music::start(settings.music, move |track| {
+            // 介面已關閉時收不到也無妨。
+            let _ = music_send.send(Message::Music(track));
+            wake.wake();
+        });
         let wake = shell.clone();
         let tray = Tray::new(&settings, move |command| {
             // 介面已關閉時收不到也無妨。
@@ -100,7 +109,7 @@ impl App {
         island.hide_when_idle = settings.hide_when_idle;
         island.mine = settings.mine;
         island.set_theme(settings.theme);
-        let mut app = Self { island, demo: None, settings, shell, tray, remote, access: Access::Off, everyone: Everyone::default(), inbox, clock: 0.0, last: Instant::now(), began: Instant::now(), thrifty: false };
+        let mut app = Self { island, demo: None, settings, shell, tray, remote, music, access: Access::Off, everyone: Everyone::default(), inbox, clock: 0.0, last: Instant::now(), began: Instant::now(), thrifty: false };
         if std::env::args().any(|a| a == "--demo") {
             app.start_demo();
         }
@@ -130,6 +139,7 @@ impl App {
                         self.tray.sync_remote(access);
                     }
                 },
+                Message::Music(track) => self.island.set_track(track),
                 Message::Command(Command::Remote) => {
                     if self.access == Access::On { self.remote.forget() } else { self.remote.connect() }
                     self.tray.sync_remote(self.access);
@@ -145,6 +155,11 @@ impl App {
                     self.settings.hide_when_idle = !self.settings.hide_when_idle;
                     self.settings.save();
                     self.island.hide_when_idle = self.settings.hide_when_idle;
+                }
+                Message::Command(Command::Music) => {
+                    self.settings.music = !self.settings.music;
+                    self.settings.save();
+                    self.music.enable(self.settings.music);
                 }
                 Message::Command(Command::Autostart) => {
                     win::set_autostart(!win::autostart());
@@ -178,6 +193,7 @@ impl App {
     fn act(&mut self, action: Action) {
         match action {
             Action::Open(who) if self.demo.is_none() => win::open_thread(&who),
+            Action::Music(control) if self.demo.is_none() => self.music.control(control),
             Action::Restyle { theme, mine } => {
                 (self.settings.theme, self.settings.mine) = (theme, mine);
                 self.settings.save();

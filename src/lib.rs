@@ -9,6 +9,7 @@ pub mod island;
 pub mod mask;
 pub mod memo;
 pub mod model;
+pub mod music;
 pub mod remote;
 pub mod settings;
 pub mod shell;

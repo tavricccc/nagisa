@@ -352,3 +352,76 @@ fn the_last_result_shrinks_lingers_then_leaves_until_someone_works_again() {
     run(&mut i, &mut t, 1.0, None);
     assert!(!i.concealed());
 }
+
+fn song(title: &str, playing: bool) -> Option<Track> {
+    Some(Track { title: title.into(), playing, length: 200.0, position: 50.0, at: now_ms(), rate: 1.0, toggle: true, next: true, previous: true, seek: true, ..Default::default() })
+}
+
+#[test]
+fn music_brings_the_island_out_and_a_pause_puts_it_away() {
+    let (mut i, mut t) = (Island { hide_when_idle: true, ..Default::default() }, 0.0);
+    i.set_track(song("舊的", false));
+    run(&mut i, &mut t, 2.0, None);
+    assert!(i.concealed(), "一開始就停著的不打擾人");
+    i.set_track(song("歌", true));
+    run(&mut i, &mut t, 60.0, None);
+    assert_eq!((i.concealed(), i.view(), i.pace()), (false, View::Pill, Pace::Work));
+    i.set_track(song("歌", false));
+    run(&mut i, &mut t, 3.0, None);
+    assert!(!i.concealed(), "還來得及按回來");
+    run(&mut i, &mut t, 5.0, None);
+    assert!(i.concealed());
+}
+
+#[test]
+fn a_result_does_not_stay_for_the_whole_song() {
+    let (mut i, mut t) = (Island { hide_when_idle: true, ..Default::default() }, 0.0);
+    i.set_track(song("歌", true));
+    i.set_snapshot(state(vec![agent("a", None)]));
+    run(&mut i, &mut t, 1.0, None);
+    i.set_snapshot(state(vec![]));
+    i.push_event(done("a", false));
+    run(&mut i, &mut t, 5.0, None);
+    assert_eq!(i.status().0, "完成了");
+    run(&mut i, &mut t, 10.0, None);
+    assert_eq!(i.status().0, "");
+    assert!(!i.concealed() && i.rect().width() < 70.0, "只剩封面");
+}
+
+#[test]
+fn the_player_can_be_clicked_and_dragged() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_track(song("歌", true));
+    let at = |x: f32, y: f32| Pointer { at: Some(Pos2::new(CANVAS.x / 2.0 + x, y)), ..Default::default() };
+    play(&mut i, &mut t, 90, at(0.0, 8.0));
+    assert_eq!((i.view(), i.rect().size().round()), (View::Panel, Vec2::new(player::ROW_W, 92.0)));
+
+    // 由右到左：下一首、播放、上一首
+    for (x, control) in [(172.0, Control::Next), (137.0, Control::Toggle), (102.0, Control::Previous)] {
+        play(&mut i, &mut t, 1, Pointer { clicked: true, ..at(x, 32.0) });
+        assert_eq!(play(&mut i, &mut t, 1, at(x, 32.0)), vec![Action::Music(control)]);
+    }
+    assert!(!i.player.playing(), "按下去立刻變成暫停");
+
+    // 拖著的時候離開島也不收起來，放開才跳過去
+    assert!(play(&mut i, &mut t, 5, Pointer { down: true, ..at(40.0, 68.0) }).is_empty());
+    assert!(play(&mut i, &mut t, 60, Pointer { down: true, ..at(40.0, 300.0) }).is_empty());
+    assert_eq!(i.view(), View::Panel);
+    let sent = play(&mut i, &mut t, 1, at(40.0, 300.0));
+    assert!(matches!(sent[..], [Action::Music(Control::Seek(s))] if (90.0..130.0).contains(&s)), "{sent:?}");
+}
+
+#[test]
+fn everything_fits_the_window_with_music_below() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_snapshot(state((0..14).map(|n| agent(&format!("s{n}"), None)).collect()));
+    i.set_track(song("歌", true));
+    run(&mut i, &mut t, 1.0, None);
+    for _ in 0..180 {
+        run(&mut i, &mut t, 1.0 / 60.0, TOP);
+        assert!(i.rect().bottom() <= CANVAS.y - 20.0 && i.rect().right() <= CANVAS.x, "{:?}", i.rect());
+    }
+    i.set_track(None);
+    run(&mut i, &mut t, 2.0, TOP);
+    assert!((i.rect().height() - 228.0).abs() < 1.0, "音樂關掉後收回那一列");
+}

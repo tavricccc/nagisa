@@ -33,7 +33,7 @@ base64 = "0.22"
 getrandom = "0.4"
 url = "2"
 raw-window-handle = "0.6"
-image = { version = "0.25", default-features = false, features = ["png", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "bmp"] }
 tray-icon = { version = "0.21", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
@@ -43,6 +43,9 @@ windows-sys = { version = "0.61", features = [
   "Win32_Media_Audio", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse",
   "Win32_Security_Cryptography", "Win32_System_Power", "Win32_System_SystemInformation",
 ] }
+
+windows = { version = "0.62", features = ["Foundation_Collections", "Media_Control", "Storage_Streams"] } # 系統的媒體控制只有 WinRT 介面
+windows-future = "0.3"
 
 [build-dependencies]
 winresource = "0.1"

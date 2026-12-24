@@ -10,6 +10,8 @@ pub struct Settings {
     pub sound: bool,
     /// 沒有人工作時整座島收起來
     pub hide_when_idle: bool,
+    /// 顯示正在播的音樂
+    pub music: bool,
     pub theme: Theme,
     /// 自己調過的主題，換去別的還找得回來
     pub mine: Option<Theme>,
@@ -17,7 +19,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { sound: false, hide_when_idle: true, theme: Theme::default(), mine: None }
+        Self { sound: false, hide_when_idle: true, music: true, theme: Theme::default(), mine: None }
     }
 }
 
@@ -54,7 +56,7 @@ mod tests {
     #[test]
     fn survives_a_round_trip_and_a_broken_file() {
         let path = std::env::temp_dir().join(format!("t3-island-{}", std::process::id())).join("settings.json");
-        let mine = Settings { sound: true, hide_when_idle: true, theme: PRESETS[3].1, mine: Some(PRESETS[2].1) };
+        let mine = Settings { sound: true, hide_when_idle: true, music: false, theme: PRESETS[3].1, mine: Some(PRESETS[2].1) };
         mine.write(&path).unwrap();
         assert_eq!(Settings::read(&path), mine);
         std::fs::write(&path, "{ 壞掉").unwrap();

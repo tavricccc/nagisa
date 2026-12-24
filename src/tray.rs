@@ -11,6 +11,8 @@ const REMOTE: &str = "顯示其他電腦";
 pub enum Command {
     Sound,
     HideWhenIdle,
+    /// 顯示正在播的音樂
+    Music,
     Autostart,
     /// 開啟調主題的畫面
     Theme,
@@ -21,12 +23,13 @@ pub enum Command {
 }
 
 impl Command {
-    const ALL: [Command; 7] = [Command::Sound, Command::HideWhenIdle, Command::Autostart, Command::Theme, Command::Remote, Command::Demo, Command::Quit];
+    const ALL: [Command; 8] = [Command::Sound, Command::HideWhenIdle, Command::Music, Command::Autostart, Command::Theme, Command::Remote, Command::Demo, Command::Quit];
 
     fn id(self) -> &'static str {
         match self {
             Command::Sound => "sound",
             Command::HideWhenIdle => "hide",
+            Command::Music => "music",
             Command::Autostart => "autostart",
             Command::Theme => "theme",
             Command::Remote => "remote",
@@ -53,6 +56,7 @@ impl Tray {
             &PredefinedMenuItem::separator(),
             &CheckMenuItem::with_id(Command::Sound.id(), "提示音", true, settings.sound, None),
             &CheckMenuItem::with_id(Command::HideWhenIdle.id(), "沒有工作時隱藏", true, settings.hide_when_idle, None),
+            &CheckMenuItem::with_id(Command::Music.id(), "顯示音樂", true, settings.music, None),
             &autostart,
             &remote,
             &PredefinedMenuItem::separator(),

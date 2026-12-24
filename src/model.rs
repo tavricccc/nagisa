@@ -1,5 +1,7 @@
 //! 島上看得到的資料。
 use crate::chara::puppet::Mood;
+use eframe::egui::ColorImage;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -95,4 +97,64 @@ pub struct Snapshot {
     /// T3 Code 是否在執行
     pub online: bool,
     pub agents: Vec<Agent>,
+}
+
+pub fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// 專輯封面；`id` 相同就是同一張圖。
+#[derive(Clone, Debug)]
+pub struct Cover {
+    pub id: u64,
+    pub image: Arc<ColorImage>,
+}
+
+impl PartialEq for Cover {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+/// 正在播（或暫停著）的一首歌。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Track {
+    pub title: String,
+    pub artist: String,
+    pub cover: Option<Cover>,
+    pub playing: bool,
+    /// 在 `at`（Unix 毫秒）那一刻播到第幾秒
+    pub position: f32,
+    pub at: i64,
+    /// 總長（秒）；0 代表直播或播放器沒說
+    pub length: f32,
+    pub rate: f32,
+    /// 播放器接受哪些操作
+    pub toggle: bool,
+    pub next: bool,
+    pub previous: bool,
+    pub seek: bool,
+}
+
+impl Track {
+    /// 現在播到第幾秒。
+    pub fn now(&self, now: i64) -> f32 {
+        let passed = if self.playing { (now - self.at) as f32 / 1000.0 * self.rate } else { 0.0 };
+        let at = (self.position + passed).max(0.0);
+        if self.length > 0.0 { at.min(self.length) } else { at }
+    }
+
+    pub fn same_song(&self, other: &Self) -> bool {
+        (&self.title, &self.artist) == (&other.title, &other.artist)
+    }
+}
+
+/// 使用者對音樂做的操作。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Control {
+    Toggle,
+    Next,
+    Previous,
+    /// 跳到第幾秒
+    Seek(f32),
 }

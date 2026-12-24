@@ -3,6 +3,8 @@ use crate::chara::puppet::Mood;
 use crate::island::Island;
 use crate::model::*;
 use crate::skin::PRESETS;
+use eframe::egui::{Color32, ColorImage};
+use std::sync::Arc;
 
 type Cue = (f32, fn(&mut Island));
 
@@ -19,7 +21,7 @@ const fn scene(name: &'static str, at: &'static [f32], hover: Option<(f32, f32)>
     Scene { name, at, hover, cues }
 }
 
-pub static SCENES: [Scene; 28] = [
+pub static SCENES: [Scene; 36] = [
     scene("pill", &[1.5], None, &[(0.0, |i| i.set_snapshot(first(3)))]),
     scene("solo", &[1.5], None, &[(0.0, |i| i.set_snapshot(first(1)))]),
     scene("stack", &[2.4], None, &[(0.0, |i| i.set_snapshot(sessions()))]),
@@ -47,6 +49,14 @@ pub static SCENES: [Scene; 28] = [
     scene("talk", &[1.3, 1.6, 1.9, 2.2, 2.6, 2.9, 4.2], None, &[(0.0, |i| i.set_snapshot(team())), (1.0, |i| i.push_event(talk(TalkKind::Message)))]),
     scene("squad", &[1.6, 1.9, 2.3, 4.6], None, &[(0.0, |i| i.set_snapshot(sessions())), (1.0, |i| { i.set_snapshot(crowd()); dispatch(i); })]),
     scene("squad-report", &[1.0, 1.4], None, &[(0.0, |i| { i.set_snapshot(crowd()); i.set_snapshot(sessions_only()); collect(i); })]),
+    scene("music", &[1.5], None, &[(0.0, |i| i.set_track(Some(song())))]),
+    scene("music-stack", &[2.4], None, &[(0.0, |i| { i.set_snapshot(sessions()); i.set_track(Some(song())); })]),
+    scene("music-panel", &[0.7, 2.0], Some((0.0, 8.0)), &[(0.0, |i| i.set_track(Some(song())))]),
+    scene("music-seek", &[2.0], Some((40.0, 68.0)), &[(0.0, |i| i.set_track(Some(song())))]),
+    scene("music-paused", &[3.0], Some((0.0, 8.0)), &[(0.0, |i| i.set_track(Some(song()))), (1.0, |i| i.set_track(Some(Track { playing: false, ..song() })))]),
+    scene("music-plain", &[2.0], Some((0.0, 8.0)), &[(0.0, |i| { i.set_theme(PRESETS[1].1); i.set_track(Some(Track { cover: None, length: 0.0, next: false, title: "一個名字非常非常長、長到一行根本放不下的直播節目".into(), ..song() })); })]),
+    scene("music-team", &[2.6], Some((0.0, 8.0)), &[(0.0, |i| { i.set_snapshot(team()); i.set_track(Some(song())); })]),
+    scene("music-solo", &[2.6], Some((0.0, 8.0)), &[(0.0, |i| { i.set_theme(PRESETS[1].1); i.set_snapshot(first(1)); i.set_track(Some(song())); })]),
     scene("handoff", &[1.2, 3.5], None, &[(0.0, |i| { i.set_snapshot(state(vec![agent(who("new", "審查登入流程", "kimi-k3", None), Mood::Think, 1, (0, &[]), (BUSY, &[]))])); i.push_event(talk(TalkKind::Handoff)); })]),
 ];
 
@@ -213,6 +223,30 @@ pub fn talk(kind: TalkKind) -> Event {
     hand(from, to, kind, text)
 }
 
+fn song() -> Track {
+    let paint = |i: usize| {
+        let (x, y) = ((i % 64) as f32 / 63.0, (i / 64) as f32 / 63.0);
+        let sun = ((x - 0.62).hypot(y - 0.42) < 0.2) as u8 as f32;
+        let sea = if y > 0.64 { 0.55 } else { 1.0 };
+        let mix = |a: f32, b: f32| ((a + (b - a) * y + 60.0 * sun) * sea).min(255.0) as u8;
+        Color32::from_rgb(mix(94.0, 250.0), mix(72.0, 150.0), mix(160.0, 120.0))
+    };
+    Track {
+        title: "海邊的末班車".into(),
+        artist: "晚風電台".into(),
+        cover: Some(Cover { id: 1, image: Arc::new(ColorImage { size: [64, 64], pixels: (0..64 * 64).map(paint).collect() }) }),
+        playing: true,
+        position: 83.0,
+        at: now_ms(),
+        length: 227.0,
+        rate: 1.0,
+        toggle: true,
+        next: true,
+        previous: true,
+        seek: true,
+    }
+}
+
 /// 系統匣的「看示範」：依序演一遍主要場面。
 pub struct Show {
     pub island: Island,
@@ -220,10 +254,11 @@ pub struct Show {
     next: usize,
 }
 
-static CUES: [Cue; 10] = [
+static CUES: [Cue; 12] = [
     (0.0, |i| i.set_snapshot(first(1))),
     (2.0, |i| { i.set_snapshot(crowd()); dispatch(i); }),
     (7.0, |i| i.set_snapshot(moved(crowd()))),
+    (7.5, |i| i.set_track(Some(song()))),
     (9.0, |i| i.push_event(talk(TalkKind::Message))),
     (9.1, |i| i.push_event(hand(helper(), lead(), TalkKind::Message, "收到，那我先把另外兩欄補齊。"))),
     (16.0, |i| i.set_snapshot(asking())),
@@ -231,6 +266,7 @@ static CUES: [Cue; 10] = [
     (23.0, |i| { i.set_snapshot(sessions_only()); collect(i); }),
     (29.0, |i| { i.set_snapshot(without(sessions_only(), "lead")); i.push_event(finished(false)); }),
     (34.0, |i| i.set_snapshot(first(0))),
+    (36.0, |i| i.set_track(None)),
 ];
 const SHOW_LENGTH: f32 = 38.0;
 

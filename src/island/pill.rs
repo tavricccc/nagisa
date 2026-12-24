@@ -18,6 +18,8 @@ const STACK: usize = 5;
 /// 紙飛過的空間
 const FLIGHT: f32 = 92.0;
 const MORE_W: f32 = 20.0;
+/// 有音樂接著時，做完的結果留幾秒
+const RESULT_STAY: f32 = 8.0;
 
 /// 膠囊上的一行字，換行時舊的往上、新的從下面進來。
 #[derive(Default)]
@@ -69,8 +71,21 @@ impl Island {
         if !text.is_empty() {
             width += 10.0 + text_width(text) + 9.0;
         }
+        if self.player.showing(self.t) {
+            // 沒有別人在場時從最左邊開始
+            let alone = self.latest().is_none() && self.stage.actors.iter().all(|a| a.presence.target == 0.0);
+            let x = if alone { EDGE } else { width + if text.is_empty() { 10.0 } else { 3.0 } };
+            width = self.player.sit(x);
+        } else {
+            self.player.leave();
+        }
         self.pill_w.target = width + EDGE;
         self.pill_w.step(self.dt);
+    }
+
+    /// 膠囊上還要交代的上一個結果；有音樂時只多留幾秒，不會陪著整首歌。
+    fn latest(&self) -> Option<&Rested> {
+        self.recent.front().filter(|r| self.t - r.at < RESULT_STAY || !self.player.showing(self.t))
     }
 
     /// 決定每顆頭像的位置，回傳內容的右緣。
@@ -101,7 +116,7 @@ impl Island {
         let end = self.stack(&order, EDGE, 0);
         self.stack_end = end;
         match order.len() {
-            0 if self.recent.is_empty() => 50.0,
+            0 if self.latest().is_none() => 50.0,
             0 => EDGE + AVATAR * 2.0,
             _ if self.more > 0 => end + MORE_W,
             _ => end,
@@ -122,7 +137,7 @@ impl Island {
         } else if actors.iter().any(Actor::failed) {
             ended(true)
         } else {
-            self.recent.front().map_or(("", skin.body), |r| ended(r.failed))
+            self.latest().map_or(("", skin.body), |r| ended(r.failed))
         }
     }
 
@@ -131,11 +146,14 @@ impl Island {
     }
 
     pub(super) fn paint_pill(&mut self, c: &Card) {
+        self.paint_chip(c, MID);
         let mut end = self.stack_end;
         if self.stage.actors.is_empty() {
-            if self.recent.is_empty() {
+            if self.latest().is_none() {
                 // 一直沒有人工作，而使用者又選擇不隱藏。
-                c.circle(self.pill_w.pos / 2.0, MID, 3.0, c.skin.dim);
+                if !self.player.showing(self.t) {
+                    c.circle(self.pill_w.pos / 2.0, MID, 3.0, c.skin.dim);
+                }
                 return;
             }
             self.paint_result(c);
@@ -216,7 +234,7 @@ impl Island {
 
     /// 都做完了：剛收工的人和結果再留幾秒。
     fn paint_result(&mut self, c: &Card) {
-        let Some(last) = self.recent.front() else { return };
+        let Some(last) = self.latest() else { return };
         let (who, failed) = (last.who.clone(), last.failed);
         let (x, accent) = (EDGE + AVATAR, self.stage.look(&who).accent);
         self.act(&who, View::Pill, Mood::Listen, c.pos(x, MID), |p, lib| {

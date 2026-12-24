@@ -16,6 +16,7 @@ use std::hash::{Hash, Hasher};
 
 mod panel;
 mod pill;
+mod player;
 mod relay;
 mod stage;
 mod studio;
@@ -23,13 +24,14 @@ mod words;
 
 use panel::Spot;
 use pill::Line;
+use player::Player;
 use relay::{Act, Chat};
 use stage::{Actor, Exit, Look, Stage};
 use studio::Studio;
 use words::{elapsed, model_name, scrim, type_out};
 
 /// 視窗畫布（邏輯點）。島永遠在頂端置中，其餘部分透明且滑鼠可穿透。
-pub const CANVAS: Vec2 = Vec2::new(960.0, 290.0);
+pub const CANVAS: Vec2 = Vec2::new(960.0, 366.0);
 
 // 展開有一點回彈，收起乾淨俐落（沿用岛仔的手感）。
 const OPEN_W: (f32, f32) = (330.0, 0.70);
@@ -72,6 +74,8 @@ pub enum Action {
     /// 打開這個人的對話
     Open(Persona),
     Chime(Tone),
+    /// 播放、暫停、換歌或跳到別處
+    Music(Control),
     /// 主題換了，要存起來
     Restyle { theme: Theme, mine: Option<Theme> },
 }
@@ -121,6 +125,7 @@ pub struct Island {
     /// 面板至少多寬：不能比展開前滑鼠碰得到的範圍窄，否則會一開一關閃個不停
     floor: f32,
     line: Line,
+    player: Player,
     /// 膠囊上正在演的一幕
     act: Option<Act>,
     /// 頭像疊到哪裡為止、還有幾個人放不下
@@ -177,6 +182,7 @@ impl Default for Island {
             squeeze: Spring::new(1.0, 230.0, 0.9),
             floor: 0.0,
             line: Line::default(),
+            player: Player::default(),
             act: None,
             stack_end: 0.0,
             more: 0,
@@ -281,7 +287,7 @@ impl Island {
         self.down = pointer.down;
         self.skin = Skin::lerp(&self.skin_from, &Skin::of(&self.theme), smoothstep(0.0, 0.35, t - self.skin_at));
         self.step_studio(inside);
-        self.step_view(inside);
+        self.step_view(inside || self.player.held());
         if self.view == View::Panel && inside {
             self.scroll.target -= pointer.scroll;
         }
@@ -289,6 +295,7 @@ impl Island {
         let speaking = self.speaking();
         self.stage.step(t, dt, &speaking);
         self.step_panel();
+        self.step_player();
         self.step_pill();
         let size = match self.view {
             View::Pill => self.pill_size(),
@@ -296,12 +303,13 @@ impl Island {
             View::Studio => studio::STUDIO,
         };
         (self.w.target, self.h.target) = (size.x, size.y);
-        if self.view != View::Pill || !self.stage.actors.is_empty() {
+        let music = self.player.showing(t) || self.view == View::Panel && self.player.ready();
+        if self.view != View::Pill || !self.stage.actors.is_empty() || music {
             self.busy_at = t;
         }
         // 有剛做完的成果才值得多留幾秒，否則直接收起來。
         let stay = if self.recent.is_empty() { 0.0 } else { IDLE_STAY };
-        let hidden = !self.snapshot.online && self.studio.is_none() || self.hide_when_idle && t - self.busy_at > stay;
+        let hidden = !self.snapshot.online && self.studio.is_none() && !music || self.hide_when_idle && t - self.busy_at > stay;
         self.shown.target = if hidden { 0.0 } else { 1.0 };
         for s in [&mut self.w, &mut self.h, &mut self.shown, &mut self.scroll] {
             s.step(dt);
@@ -381,12 +389,15 @@ impl Island {
             || self.t - self.skin_at < 0.5
             || self.t - self.stirred < STIR
             || self.fluid.animating()
-            || self.stage.moving(self.t);
+            || self.stage.moving(self.t)
+            || self.player.moving(self.t)
+            // 波浪一直在走，低更新率看得出來
+            || self.view == View::Panel && self.player.playing();
         match self.view {
             _ if self.concealed() => Pace::Gone,
             _ if turning || self.chatting() => Pace::Full,
             View::Pill if !self.pill_w.settled(100.0) || self.t - self.line.at < 0.6 => Pace::Full,
-            View::Pill if self.stage.actors.is_empty() => Pace::Doze,
+            View::Pill if self.stage.actors.is_empty() && !self.player.playing() => Pace::Doze,
             View::Pill => Pace::Work,
             _ => Pace::Calm,
         }
@@ -402,6 +413,7 @@ impl Island {
         }
         match self.snapshot.agents.first() {
             Some(a) => self.stage.look(&a.who).accent,
+            None if self.player.showing(self.t) => self.player.tint(),
             None => Color32::from_rgb(110, 116, 140),
         }
     }

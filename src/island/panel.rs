@@ -4,7 +4,7 @@ use super::*;
 use crate::ambience;
 use crate::emote;
 use crate::skin::legible;
-use crate::upstream::anim::{ease_in_out, ease_out_back, ease_out_cubic};
+use crate::upstream::anim::{ease_in_out, ease_out_back, ease_out_cubic, lerp};
 use crate::upstream::paint::{alpha, check, H};
 use crate::upstream::theme::W;
 use relay::{CHAT_END, LAND};
@@ -27,6 +27,8 @@ const BREAK: f32 = 5.0;
 const PAD: f32 = 14.0;
 /// 頭可以探出卡面上緣的高度
 const PEEK: f32 = 14.0;
+/// 卡片與底下播放器的距離
+const PLAYER_GAP: f32 = 14.0;
 const PANEL_MIN: f32 = 230.0;
 const PANEL_MAX: f32 = CANVAS.x - 50.0;
 /// 人多時卡片最窄縮到幾成，再多就改用捲動
@@ -60,10 +62,6 @@ struct Tile {
     helper: bool,
     here: f32,
     open: f32,
-}
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
 }
 
 fn base(helper: bool) -> f32 {
@@ -191,11 +189,14 @@ impl Island {
     }
 
     pub(super) fn panel_size(&self, goal: bool) -> Vec2 {
+        // 底下有音樂時多一列，也至少要那麼寬。
+        let room = if goal { self.player.room.target } else { self.player.room.pos.max(0.0) };
+        let least = self.floor.max(lerp(PANEL_MIN, player::ROW_W, room));
         if self.stage.actors.is_empty() && self.recent.is_empty() {
-            return Vec2::new(PANEL_MIN, 64.0);
+            return Vec2::new(least, lerp(64.0, PAD * 2.0 + player::ROW_H, room));
         }
-        let w = (self.row_width(goal) + PAD * 2.0).clamp(self.floor.max(PANEL_MIN), PANEL_MAX);
-        Vec2::new(w, PAD + CARD_H + PAD)
+        let w = (self.row_width(goal) + PAD * 2.0).clamp(least, PANEL_MAX);
+        Vec2::new(w, PAD + CARD_H + PAD + (PLAYER_GAP + player::ROW_H) * room)
     }
 
     pub(super) fn paint_panel(&mut self, c: &Card) {
@@ -203,7 +204,8 @@ impl Island {
         let size = self.panel_size(false);
         self.spots.clear();
         if tiles.is_empty() {
-            c.centered_text(size.x / 2.0, size.y / 2.0, "沒有人在工作", 14.0, W::Semibold, c.skin.body, H::Center);
+            c.faded(1.0 - self.player.room.pos * 2.0).centered_text(size.x / 2.0, 32.0, "沒有人在工作", 14.0, W::Semibold, c.skin.body, H::Center);
+            self.paint_player(c, PAD, PAD, size.x - PAD * 2.0);
             return;
         }
         let row = self.row_width(false);
@@ -253,7 +255,7 @@ impl Island {
                 let k = smoothstep(0.0, 24.0, hidden);
                 let (x0, x1) = (c.pos(edge, 0.0).x, c.pos(inner, 0.0).x);
                 let mut fade = egui::Mesh::default();
-                for y in [c.pos(0.0, 0.0).y, c.pos(0.0, size.y).y] {
+                for y in [c.pos(0.0, 0.0).y, c.pos(0.0, floor + PLAYER_GAP / 2.0).y] {
                     fade.colored_vertex(Pos2::new(x0, y), alpha(night, 0.95 * k));
                     fade.colored_vertex(Pos2::new(x1, y), Color32::TRANSPARENT);
                 }
@@ -262,6 +264,7 @@ impl Island {
                 c.painter.add(egui::Shape::mesh(self.frame.apply(&fade)));
             }
         }
+        self.paint_player(c, PAD, floor + PLAYER_GAP, size.x - PAD * 2.0);
         self.paint_chats(c, size);
     }
 
