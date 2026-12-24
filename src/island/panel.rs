@@ -1,12 +1,13 @@
-//! 展開的面板：每人一張卡。滑鼠停在誰身上，誰的卡就攤開，看得到她在想什麼、說了什麼、待辦與跟誰說過話；
-//! 面板開著時，代理之間的對話直接在卡片之間飛。
+//! 展開的面板：每人一張卡。滑鼠停在誰身上，誰的卡就攤開，看得到她說了什麼、待辦與跟誰說過話；有問題要問你的那張一直攤開。
+//! 面板開著時，代理之間給的東西直接在卡片之間飛。
 use super::*;
 use crate::ambience;
 use crate::emote;
 use crate::skin::legible;
-use crate::upstream::anim::{ease_in_out, ease_out_back, ease_out_cubic, lerp};
+use crate::upstream::anim::{ease_in_out, ease_out_back, ease_out_cubic};
 use crate::upstream::paint::{alpha, check, H};
 use crate::upstream::theme::W;
+use relay::{CHAT_END, LAND};
 use std::f32::consts::{PI, TAU};
 
 const CARD_W: f32 = 138.0;
@@ -20,7 +21,7 @@ const TRAY: f32 = 6.0;
 const TRAY_GAP: f32 = 20.0;
 /// 清單一行的高度
 const ROW: f32 = 23.0;
-/// 思考與說的話：一行的高度、兩段之間的空隙
+/// 說的話：一行的高度、兩段之間的空隙
 const LINE: f32 = 16.0;
 const BREAK: f32 = 5.0;
 const PAD: f32 = 14.0;
@@ -32,29 +33,11 @@ const PANEL_MAX: f32 = CANVAS.x - 50.0;
 const TIGHT: f32 = 0.7;
 /// 滑鼠停多久才攤開，快速掃過時不會整排亂動
 const DWELL: f32 = 0.16;
-/// 面板上一段對話：起飛、落地、泡泡收掉的時間
-const LIFT: f32 = 0.35;
-const LAND: f32 = 1.15;
-const CHAT_END: f32 = 4.4;
-/// 連續幾段對話錯開的間隔
-const CHAT_GAP: f32 = 0.7;
-
 /// 上一次畫面裡每張卡的位置，給滑鼠判定與對話動畫用。
 pub(super) struct Spot {
     pub id: String,
     pub rect: Rect,
     pub face: Pos2,
-}
-
-/// 說過的一段話。
-pub(super) struct Chat {
-    pub from: Persona,
-    pub to: Persona,
-    pub kind: TalkKind,
-    pub text: String,
-    pub at: f32,
-    /// 要不要在面板上演出來（其他的由小劇場演過了，只留紀錄）
-    pub live: bool,
 }
 
 /// 一張卡要畫的東西；在場的人與剛收工的人共用。
@@ -68,8 +51,8 @@ struct Tile {
     changed: f32,
     clock: String,
     todos: Vec<Todo>,
-    words: Vec<Words>,
-    action: Option<String>,
+    words: Vec<String>,
+    question: Option<Question>,
     focus: f32,
     ticked: f32,
     exit: Option<Exit>,
@@ -97,7 +80,11 @@ impl Island {
         }
         let chosen = self.over.0.clone().filter(|_| self.t - self.over.1 >= DWELL);
         for a in &mut self.stage.actors {
-            a.open.target = f32::from(a.exit.is_none() && chosen.as_ref() == Some(&a.agent.who.id));
+            a.open.target = f32::from(a.asking() || a.readable() && chosen.as_ref() == Some(&a.agent.who.id));
+        }
+        for r in &mut self.recent {
+            r.open.target = f32::from(!r.text.is_empty() && chosen.as_ref() == Some(&r.who.id));
+            r.open.step(self.dt);
         }
         // 人多就把卡片縮窄，攤開的那張也算進去。
         let actors = self.stage.actors.iter().filter(|a| a.presence.target > 0.0);
@@ -115,38 +102,6 @@ impl Island {
                 }
             }
         }
-    }
-
-    /// 面板開著、兩個人都在場：直接在卡片之間演。
-    pub(super) fn chat_on_panel(&self, from: &str, to: &str) -> bool {
-        self.view == View::Panel && self.popup.is_none() && self.stage.find(from).is_some() && self.stage.find(to).is_some()
-    }
-
-    pub(super) fn remember(&mut self, from: &Persona, to: &Persona, kind: TalkKind, text: &str, live: bool) {
-        let last = self.log.iter().filter(|c| c.live).map(|c| c.at + CHAT_GAP).fold(self.t, f32::max);
-        let at = if live { last } else { self.t };
-        self.log.push_back(Chat { from: from.clone(), to: to.clone(), kind, text: text.to_owned(), at, live });
-        if self.log.len() > 60 {
-            self.log.pop_front();
-        }
-    }
-
-    pub(super) fn chatting(&self) -> bool {
-        self.log.iter().any(|c| c.live && self.t - c.at < CHAT_END)
-    }
-
-    /// 面板上話還沒說完的人。
-    pub(super) fn speaking(&self) -> Vec<String> {
-        self.log.iter().filter(|c| c.live && self.t - c.at < CHAT_END).map(|c| c.from.id.clone()).collect()
-    }
-
-    /// 正在跟誰說話：（對方 id, 是不是說的那一方, 經過秒數）
-    fn partner(&self, id: &str) -> Option<(&str, bool, f32)> {
-        self.log.iter().rev().filter(|c| c.live && (0.0..CHAT_END).contains(&(self.t - c.at))).find_map(|c| match id {
-            _ if c.from.id == id => Some((c.to.id.as_str(), true, self.t - c.at)),
-            _ if c.to.id == id => Some((c.from.id.as_str(), false, self.t - c.at)),
-            _ => None,
-        })
     }
 
     fn tiles(&mut self) -> Vec<Tile> {
@@ -169,10 +124,10 @@ impl Island {
                 },
                 before: a.before.clone(),
                 changed: a.exit.map_or(a.changed, |e| e.at),
-                clock: if a.agent.since > 0 { elapsed(now - a.agent.since) } else { String::new() },
+                clock: if a.agent.since > 0 { elapsed(now - a.agent.since - a.exit.map_or(0, |e| ((self.t - e.at) * 1000.0) as i64)) } else { String::new() },
                 todos: a.agent.todos.clone(),
                 words: a.agent.words.clone(),
-                action: a.agent.action.clone(),
+                question: a.agent.question.clone(),
                 focus: a.focus.pos,
                 ticked: a.ticked,
                 exit: a.exit,
@@ -185,38 +140,38 @@ impl Island {
         if !tiles.is_empty() {
             return tiles;
         }
-        let recent: Vec<(Persona, f32)> = self.recent.iter().map(|r| (r.who.clone(), r.at)).collect();
+        let recent: Vec<_> = self.recent.iter().map(|r| (r.who.clone(), r.at, r.failed, r.text.clone(), r.open.pos.clamp(0.0, 1.1))).collect();
         recent
             .into_iter()
-            .map(|(who, at)| Tile {
+            .map(|(who, at, failed, text, open)| Tile {
                 look: self.stage.look(&who),
                 who,
                 project: String::new(),
                 mood: Mood::Listen,
-                doing: format!("{}前完成", elapsed(((self.t - at) * 1000.0) as i64)),
+                doing: format!("{}前{}", elapsed(((self.t - at) * 1000.0) as i64), if failed { "失敗" } else { "完成" }),
                 before: String::new(),
                 changed: f32::NEG_INFINITY,
                 clock: String::new(),
                 todos: Vec::new(),
-                words: Vec::new(),
-                action: None,
+                words: if text.is_empty() { Vec::new() } else { vec![text] },
+                question: None,
                 focus: 0.0,
                 ticked: f32::NEG_INFINITY,
                 exit: None,
                 asking: false,
                 helper: false,
                 here: 1.0,
-                open: 0.0,
+                open,
             })
             .collect()
     }
 
     /// 卡片總寬；`goal` 為真時算動畫結束後的寬度。
     fn row_width(&self, goal: bool) -> f32 {
-        if self.stage.actors.is_empty() {
-            return self.recent.len() as f32 * (CARD_W + GAP) - GAP;
-        }
         let pick = |s: &Spring| if goal { s.target } else { s.pos.max(0.0) };
+        if self.stage.actors.is_empty() {
+            return self.recent.iter().map(|r| CARD_W + DETAIL_W * pick(&r.open) + GAP).sum::<f32>() - GAP;
+        }
         let width = |(a, gap): (&Actor, f32)| (base(a.helper) * pick(&self.squeeze) + DETAIL_W * pick(&a.open) + gap) * pick(&a.presence);
         self.stage.actors.iter().zip(self.gaps()).map(width).sum()
     }
@@ -255,7 +210,8 @@ impl Island {
         let room = size.x - PAD * 2.0;
         let overflow = (row - room).max(0.0);
         let mut x = PAD + (room - row).max(0.0) / 2.0 - self.scroll.pos.clamp(0.0, overflow);
-        let squeeze = self.squeeze.pos;
+        // 剛收工的人頂多三位，不必縮窄。
+        let squeeze = if self.stage.actors.is_empty() { 1.0 } else { self.squeeze.pos };
         let floor = PAD + CARD_H;
         let mut reveal = None;
         let gaps = if self.stage.actors.is_empty() { vec![GAP; tiles.len()] } else { self.gaps() };
@@ -281,7 +237,7 @@ impl Island {
             let tc = c.faded(rises[i]).scaled(mid, y + CARD_H, 0.82 + 0.18 * tile.here.min(1.04));
             let face = self.paint_tile(&tc, tile, mid - w / 2.0, y, w, CARD_H, card);
             self.spots.push(Spot { id: tile.who.id.clone(), rect: c.rect(left, y, slot, CARD_H), face });
-            if tile.open > 0.2 {
+            if tile.open > 0.2 && (reveal.is_none() || self.over.0.as_ref() == Some(&tile.who.id)) {
                 reveal = Some((left + self.scroll.pos, left + self.scroll.pos + w));
             }
         }
@@ -312,7 +268,7 @@ impl Island {
     /// 主導者與她的隊友共用一塊底座；彼此說話時亮一點。
     fn paint_trays(&self, c: &Card, tiles: &[Tile], slots: &[(f32, f32)], rises: &[f32]) {
         for group in self.stage.groups().into_iter().filter(|g| g.len() > 1) {
-            let talk = group.clone().filter_map(|i| self.partner(&tiles[i].who.id)).map(|(_, _, age)| smoothstep(0.0, 0.3, age) * smoothstep(CHAT_END, CHAT_END - 1.5, age)).fold(0.0, f32::max);
+            let talk = group.clone().filter_map(|i| self.partner(&tiles[i].who.id)).map(|(_, age)| smoothstep(0.0, 0.3, age) * smoothstep(CHAT_END, CHAT_END - 1.5, age)).fold(0.0, f32::max);
             let (first, last) = (group.start, group.end - 1);
             let left = slots[first].0 - TRAY;
             let right = slots[last].0 + slots[last].1 + TRAY;
@@ -354,8 +310,8 @@ impl Island {
         let fade = (tile.open > 0.02).then(|| (c.pos(x + card - 14.0, 0.0).x, c.pos(x + card + 4.0, 0.0).x));
         let stand = Stand { face, scale: scale * c.s, bake: 0.36, tint: Color32::WHITE, mask: cut, fade };
         let mood = match self.partner(&tile.who.id) {
-            Some((_, true, age)) if age < 2.6 => Mood::Talk,
-            Some((_, false, age)) if (LAND..2.6).contains(&age) => Mood::Listen,
+            Some((true, age)) if age < 2.6 => Mood::Talk,
+            Some((false, age)) if (LAND..2.6).contains(&age) => Mood::Listen,
             _ => tile.mood,
         };
         self.act(&tile.who, View::Panel, mood, face, |p, lib| p.draw(&c.painter, lib, stand));
@@ -397,7 +353,7 @@ impl Island {
             let detail = c.clipped(x, y, w, h).faded(smoothstep(0.35, 0.95, tile.open)).shifted((1.0 - tile.open.min(1.0)) * 16.0, 0.0);
             self.paint_detail(&detail, tile, x + card + 10.0, top, DETAIL_W - 24.0, h - PEEK);
         }
-        if let Some(Exit { at, failed: Some(failed) }) = tile.exit {
+        if let Some(Exit { at, failed: Some(failed), .. }) = tile.exit {
             self.paint_exit(c, (ex, ey), t - at, failed);
         }
         if tile.asking {
@@ -410,7 +366,7 @@ impl Island {
         face
     }
 
-    /// 攤開後的右半邊：她的思考與說的話、自己列的待辦（沒有就放最近一個動作），底下是最近跟誰說過話。
+    /// 攤開後的右半邊：她問你的事，或她說的話與自己列的待辦，底下是最近跟誰說過話。
     fn paint_detail(&mut self, c: &Card, tile: &Tile, x: f32, y: f32, w: f32, h: f32) {
         // 哪個專案、在哪台電腦
         let place = [Some(tile.project.as_str()), tile.who.home.as_ref().map(|h| h.name.as_str())];
@@ -422,6 +378,10 @@ impl Island {
         c.text(x, y + 21.0, &c.fit(&place, 11.0, W::Regular, w - count), 11.0, W::Regular, quiet, H::Left);
 
         let mut bottom = y + h - 8.0;
+        if let Some(question) = &tile.question {
+            self.paint_question(c, question, Rect::from_min_max(Pos2::new(x, y + 30.0), Pos2::new(x + w, bottom)));
+            return;
+        }
         let chats: Vec<(Persona, bool, String, f32)> = self
             .log
             .iter()
@@ -439,16 +399,7 @@ impl Island {
         }
         let area = Rect::from_min_max(Pos2::new(x, y + 30.0), Pos2::new(x + w, bottom));
         if tile.todos.is_empty() {
-            let mut room = area;
-            if let Some(action) = &tile.action {
-                room.max.y -= ROW;
-                let live = *action == tile.doing;
-                if live {
-                    highlight(c, area, room.max.y, tile.look.accent);
-                }
-                self.paint_row(c, area.left(), room.max.y, area.width(), action, if live { Progress::Doing } else { Progress::Done }, 1.0, tile.look.accent);
-            }
-            self.paint_words(c, tile, room, usize::MAX);
+            self.paint_words(c, tile, area, usize::MAX);
         } else {
             let mut rest = area;
             rest.min.y = self.paint_words(c, tile, area, 2);
@@ -480,7 +431,9 @@ impl Island {
         let top = (tile.focus - 1.0).clamp(0.0, (all as f32 - room).max(0.0));
         let at = |i: f32| area.top() + (i - top) * ROW;
         let c = &c.clipped(area.left() - 8.0, area.top(), area.width() + 16.0, room * ROW);
-        if current < all {
+        // 已經停下來的人沒有「正在做」的事
+        let stopped = tile.exit.is_some();
+        if current < all && !stopped {
             highlight(c, area, at(tile.focus.min(all as f32 - 1.0)), tile.look.accent);
         }
         for (i, todo) in tile.todos.iter().enumerate() {
@@ -490,24 +443,47 @@ impl Island {
             if seen < 0.02 {
                 continue;
             }
-            let state = if i == current { Progress::Doing } else { todo.state };
+            let state = match todo.state {
+                Progress::Doing if stopped => Progress::Waiting,
+                _ if i == current && !stopped => Progress::Doing,
+                state => state,
+            };
             // 剛完成的那一項，勾是現在才畫上去的
             let fresh = if i + 1 == current { (self.t - tile.ticked) / 0.45 } else { 1.0 };
             self.paint_row(&c.faded(seen), area.left(), y, area.width(), &todo.text, state, fresh, tile.look.accent);
         }
     }
 
-    /// 最近的思考與說的話，新的在上面；說出口的亮、心裡想的淡。最多 `most` 行，回傳畫到哪個高度。
+    /// 要問你的事。選項只是預覽，點卡片會到 T3 Code 裡作答。
+    fn paint_question(&self, c: &Card, question: &Question, area: Rect) {
+        const OPTION: f32 = 21.0;
+        let options = question.options.len().min(4);
+        let room = area.height() - options as f32 * (OPTION + 3.0) - BREAK;
+        let lines = c.wrap(&question.text, 11.5, W::Regular, area.width(), (room / LINE).max(1.0) as usize);
+        let mut y = area.top();
+        for line in lines.iter() {
+            c.centered_text(area.left(), y + LINE / 2.0, line, 11.5, W::Regular, c.skin.text, H::Left);
+            y += LINE;
+        }
+        y += BREAK;
+        for option in &question.options[..options] {
+            c.fill(area.left(), y, area.width(), OPTION, 7.0, alpha(theme::YELLOW, 0.16));
+            c.centered_text(area.left() + 9.0, y + OPTION / 2.0, &c.fit(option, 11.0, W::Regular, area.width() - 18.0), 11.0, W::Regular, c.skin.text, H::Left);
+            y += OPTION + 3.0;
+        }
+    }
+
+    /// 最近說的話，新的在上面也比較亮。最多 `most` 行，回傳畫到哪個高度。
     fn paint_words(&self, c: &Card, tile: &Tile, area: Rect, most: usize) -> f32 {
         let on = mix(c.skin.raised, tile.look.accent, 0.3);
         let (mut y, mut left) = (area.top(), most);
-        for words in &tile.words {
+        for (i, words) in tile.words.iter().enumerate() {
             let room = (((area.bottom() - y) / LINE).max(0.0) as usize).min(left);
             if room == 0 {
                 break;
             }
-            let color = if words.thought { legible(c.skin.gray, on) } else { c.skin.text };
-            let lines = c.wrap(&words.text, 11.5, W::Regular, area.width(), room);
+            let color = if i > 0 { legible(c.skin.gray, on) } else { c.skin.text };
+            let lines = c.wrap(words, 11.5, W::Regular, area.width(), room);
             for line in lines.iter() {
                 c.centered_text(area.left(), y + LINE / 2.0, line, 11.5, W::Regular, color, H::Left);
                 y += LINE;
@@ -583,21 +559,7 @@ impl Island {
             let place = |id: &str| self.spots.iter().find(|s| s.id == id).map(|s| (c.to_local(s.face), c.to_local(s.rect.center())));
             let (Some((from, _)), Some((to, _))) = (place(&chat.from.id), place(&chat.to.id)) else { continue };
             let age = t - chat.at;
-            let tint = self.stage.look(&chat.from).accent;
-            let flight = ((age - LIFT) / (LAND - LIFT)).clamp(0.0, 1.0);
-            let arc = |k: f32| (lerp(from.x, to.x, k), lerp(from.y, to.y, k) - 44.0 * (k * PI).sin());
-            if flight > 0.0 && flight < 1.0 {
-                let k = ease_in_out(flight);
-                for i in 1..8 {
-                    let p = arc((k - i as f32 * 0.028).max(0.0));
-                    emote::star(c, p.0, p.1 + 2.0, 4.4 - i as f32 * 0.5, alpha(tint, 0.85 - i as f32 * 0.1));
-                }
-                let p = arc(k);
-                c.glow(p.0, p.1, 24.0, alpha(tint, 0.6));
-                emote::parcel(c, p.0, p.1, chat.kind, tint);
-            } else if flight >= 1.0 {
-                emote::burst(c, to.x, to.y, (age - LAND) / 0.9, chat.kind);
-            }
+            relay::sheets(c, (from.x, from.y), (to.x, to.y), 44.0, 26.0, age);
             // 說的話掛在說話的人下面；同時好幾段時不互相蓋住。
             let grow = ease_out_back(age / 0.35);
             let show = smoothstep(0.0, 0.15, age) * smoothstep(CHAT_END, CHAT_END - 0.4, age);
@@ -635,13 +597,13 @@ fn sample() -> Tile {
         who,
         project: String::new(),
         mood: Mood::Write,
-        doing: "寫程式".into(),
+        doing: BUSY.into(),
         before: String::new(),
         changed: f32::NEG_INFINITY,
         clock: String::new(),
         todos: Vec::new(),
         words: Vec::new(),
-        action: None,
+        question: None,
         focus: 0.0,
         ticked: f32::NEG_INFINITY,
         exit: None,

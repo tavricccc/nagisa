@@ -90,7 +90,7 @@ fn work_then_finish_reports_the_last_words() {
     lab.run("r1", "a", "running");
     lab.item("i1", "a", "r1", "command_execution", "running", r#"{"input":"cd /x && RUST_LOG=1 cargo build"}"#);
     let (agents, events) = lab.poll();
-    assert_eq!(agents[0].doing, "RUST_LOG=1 cargo build");
+    assert_eq!(agents[0].doing, BUSY);
     assert_eq!(agents[0].mood, Mood::Run);
     assert!(events.is_empty(), "啟動時不補報舊事件");
     lab.message("m", "a", "r1", "assistant", r###"{"text":"## 好了\n**全部**測試通過，見 [報告](http://x)"}"###);
@@ -182,26 +182,17 @@ fn pending_question_marks_the_agent_even_after_its_run_ended() {
 }
 
 #[test]
-fn tool_names_become_plain_words() {
-    assert_eq!(tool("Read", r#"{"file_path":"C:\\a\\main.rs","limit"#), (Mood::Read, "讀 main.rs".into()));
-    assert_eq!(tool("mcp__t3-code__delegate_task", "{}").0, Mood::Delegate);
-    assert_eq!(tool("t3-code.t3_thread_send", "{}").1, "傳訊息給隊友");
-    assert_eq!(tool("mcp__fastsh__run_batch", r#"{"cwd":"C:/x","cmds":["git commit -m \"a b\"","ls"]}"#).1, "git commit -m \"a b\"");
-    assert_eq!(tool("PowerShell", r#"{"command":"Get-Date\nls"#).1, "Get-Date ls");
-    assert_eq!(tool("Skill", "{}").1, "skill");
+fn only_files_are_named() {
+    assert_eq!(tool("Read", r#"{"file_path":"C:\\a\\main.rs","limit"#), (Mood::Read, "讀取 main.rs".into()));
+    assert_eq!(tool("Edit", r#"{"file_path":"/x/index.html"}"#), (Mood::Write, "修改 index.html".into()));
+    assert_eq!(tool("Read", "{}"), (Mood::Read, BUSY.into()));
+    assert_eq!(tool("mcp__t3-code__delegate_task", "{}"), (Mood::Delegate, BUSY.into()));
+    assert_eq!(tool("PowerShell", r#"{"command":"Get-Date"}"#), (Mood::Run, BUSY.into()));
+    assert_eq!(tool("Skill", "{}"), (Mood::Run, BUSY.into()));
 }
 
 #[test]
-fn commands_keep_their_own_words() {
-    assert_eq!(command("ls -la src"), "ls -la src");
-    assert_eq!(command("cd ~/.t3; python - <<'E'\nx"), "python - <<'E' x");
-    assert_eq!(command("cd ~/.t3"), "cd ~/.t3");
-    assert_eq!(command(r#""C:\Program Files\PowerShell\7\pwsh.exe" -Command 'git status --short; rg "a"'"#), "git status --short; rg \"a\"");
-    assert_eq!(command(""), "執行指令");
-}
-
-#[test]
-fn words_latest_action_and_todos_are_listed() {
+fn words_and_todos_are_listed_but_not_thoughts_or_commands() {
     let mut lab = Lab::new("steps");
     lab.thread("a", "claude-opus-5-6", None);
     lab.run("r", "a", "running");
@@ -215,8 +206,8 @@ fn words_latest_action_and_todos_are_listed() {
     let steps = r#"{"steps":[{"text":"讀程式","status":"completed"},{"text":"跑測試","status":"running"},{"text":"交件","status":"pending"}]}"#;
     lab.db.execute("INSERT INTO orchestration_v2_projection_plans VALUES('p','r','todo_list',?1)", [steps]).unwrap();
     let a = &lab.poll().0[0];
-    assert_eq!(a.action.as_deref(), Some("cargo test"));
-    assert_eq!(a.words.iter().map(|w| (w.thought, w.text.as_str())).collect::<Vec<_>>(), [(false, "我來改 main"), (true, "先看測試")]);
+    assert_eq!((a.mood, a.doing.as_str()), (Mood::Run, BUSY));
+    assert_eq!(a.words, ["我來改 main"]);
     assert_eq!(a.todos.iter().map(|t| (t.text.as_str(), t.state)).collect::<Vec<_>>(), [("讀程式", Progress::Done), ("跑測試", Progress::Doing), ("交件", Progress::Waiting)]);
 }
 

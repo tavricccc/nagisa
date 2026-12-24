@@ -1,10 +1,10 @@
 //! 角色頭旁的漫畫式小符號，用動作說明正在做什麼。
 use crate::chara::puppet::Mood;
-use crate::upstream::anim::{ease_out_cubic, hash01, lerp, smoothstep};
+use crate::upstream::anim::{hash01, lerp, smoothstep};
 use crate::upstream::paint::{alpha, Card, H};
 use crate::upstream::theme::{self, W};
 use eframe::egui::Color32;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
 const INK: Color32 = Color32::from_rgb(44, 40, 58);
 
@@ -112,84 +112,25 @@ fn drop(c: &Card, x: f32, y: f32, r: f32, color: Color32) {
     c.poly(&[(x, y - r * 1.5), (x + r * 0.56, y - r * 0.2), (x - r * 0.56, y - r * 0.2)], color);
 }
 
-pub fn heart(c: &Card, x: f32, y: f32, r: f32, color: Color32) {
-    c.circle(x - r * 0.45, y - r * 0.25, r * 0.55, color);
-    c.circle(x + r * 0.45, y - r * 0.25, r * 0.55, color);
-    c.poly(&[(x - r * 0.93, y + r * 0.02), (x, y - r * 0.3), (x + r * 0.93, y + r * 0.02), (x, y + r)], color);
-}
-
-/// 完成時灑下的紙花。`t` 為登場後經過的秒數，座標範圍 `w × h`。
-pub fn confetti(c: &Card, w: f32, h: f32, t: f32, tint: Color32) {
-    let colors = [tint, Color32::from_rgb(255, 214, 102), Color32::from_rgb(255, 138, 160), Color32::from_rgb(130, 214, 255), Color32::WHITE];
-    for i in 0..34u64 {
-        let r = |k: u64| hash01(i * 31 + k);
-        let t = t - r(1) * 0.35;
-        if !(0.0..2.8).contains(&t) {
-            continue;
-        }
-        // 從左側角色附近噴出，受重力與空氣阻力落下。
-        let drag = 1.0 - (-2.2 * t).exp();
-        let x = 74.0 + (r(2) - 0.25) * w * 0.95 * drag + 5.0 * (t * 4.0 + r(3) * TAU).sin();
-        let y = h * 0.55 - (90.0 + 120.0 * r(4)) * drag + 62.0 * t * t * (0.5 + 0.5 * r(5));
-        let spin = t * (3.0 + 5.0 * r(6)) + r(7) * TAU;
-        let (dx, dy) = (spin.cos() * 3.2, spin.sin() * 3.2);
-        let flat = (t * 6.0 + r(8) * TAU).cos() * 1.5;
-        let color = alpha(colors[i as usize % colors.len()], 1.0 - smoothstep(2.0, 2.8, t));
-        c.poly(&[(x - dx - dy * 0.4, y - dy + flat), (x + dy * 0.4 + flat, y - dx), (x + dx, y + dy - flat), (x - dy * 0.4, y + dx)], color);
-    }
-}
-
-/// 在兩人之間飛的東西。
-pub fn parcel(c: &Card, x: f32, y: f32, kind: crate::model::TalkKind, tint: Color32) {
-    use crate::model::TalkKind::*;
-    let paper = Color32::from_rgb(255, 252, 244);
-    match kind {
-        Message => {
-            c.fill(x - 11.0, y - 7.5, 22.0, 15.0, 2.5, paper);
-            c.path(&[(x - 10.0, y - 6.5), (x, y + 1.5), (x + 10.0, y - 6.5)], 1.5, INK);
-            heart(c, x, y + 1.5, 3.4, Color32::from_rgb(255, 104, 130));
-        }
-        Spawn => {
-            c.fill(x - 8.0, y - 10.0, 16.0, 20.0, 2.5, paper);
-            for i in 0..3 {
-                let ly = y - 5.0 + i as f32 * 5.0;
-                c.ring(x - 4.2, ly, 1.3, 1.0, INK);
-                c.seg((x - 0.8, ly), (x + 5.0, ly), 1.5, tint);
-            }
-        }
-        Report | Setback => {
-            let tint = if kind == Setback { Color32::from_rgb(150, 150, 160) } else { tint };
-            c.fill(x - 9.0, y - 5.0, 18.0, 13.0, 2.0, tint);
-            c.fill(x - 10.5, y - 8.0, 21.0, 5.0, 1.8, paper);
-            c.fill(x - 1.8, y - 8.0, 3.6, 16.0, 0.0, theme::YELLOW);
-            c.ring(x - 3.2, y - 10.4, 2.6, 1.8, theme::YELLOW);
-            c.ring(x + 3.2, y - 10.4, 2.6, 1.8, theme::YELLOW);
-        }
-        Handoff => {
-            c.seg((x - 9.0, y + 5.0), (x + 9.0, y - 5.0), 6.0, paper);
-            c.seg((x - 3.0, y + 1.7), (x + 3.0, y - 1.7), 6.0, tint);
-        }
-    }
-}
-
-/// 收到東西的瞬間往外冒的愛心、星星或汗珠。`k` 0..1。
-pub fn burst(c: &Card, x: f32, y: f32, k: f32, kind: crate::model::TalkKind) {
-    use crate::model::TalkKind;
-    if !(0.0..1.0).contains(&k) {
-        return;
-    }
-    let out = ease_out_cubic(k);
-    let fade = 1.0 - smoothstep(0.45, 1.0, k);
-    c.ring_centered(x, y, 16.0 + 44.0 * out, 2.4 * (1.0 - k) + 0.1, alpha(c.skin.text, 0.6 * (1.0 - k)));
-    for i in 0..9 {
-        let a = i as f32 / 9.0 * TAU + 0.4;
-        let far = 0.75 + 0.5 * hash01(i as u64 + 3);
-        let (px, py) = (x + a.cos() * (22.0 + 38.0 * out) * far, y + a.sin() * (18.0 + 30.0 * out) * far + 14.0 * k * k);
-        let size = 0.7 + 0.6 * hash01(i as u64 + 40);
-        match kind {
-            TalkKind::Message => heart(c, px, py, 5.0 * size, alpha(Color32::from_rgb(255, 120, 146), fade)),
-            TalkKind::Setback => drop(c, px, py, 5.0 * size, alpha(Color32::from_rgb(140, 200, 255), fade)),
-            _ => star(c, px, py, 7.5 * size, alpha(Color32::from_rgb(255, 222, 120), fade)),
-        }
+/// 一張折了角的紙，飛來飛去時用。`h` 是紙的高度，`angle` 是傾斜的弧度。
+pub fn sheet(c: &Card, x: f32, y: f32, h: f32, angle: f32) {
+    let (sin, cos) = angle.sin_cos();
+    let w = h * 0.78;
+    // 以紙的中心為原點，寬高都是 -0.5..0.5
+    let at = |u: f32, v: f32| {
+        let (dx, dy) = (u * w, v * h);
+        (x + dx * cos - dy * sin, y + dx * sin + dy * cos)
+    };
+    let corner = 0.24;
+    let outline = |grow: f32| {
+        let e = 0.5 + grow;
+        [at(-e, -e), at(e - corner, -e), at(e, corner - e), at(e, e), at(-e, e)]
+    };
+    // 淺色主題上也要看得出邊
+    c.poly(&outline(0.06), alpha(INK, 0.35));
+    c.poly(&outline(0.0), Color32::from_rgb(255, 252, 244));
+    c.poly(&[at(0.5 - corner, -0.5), at(0.5, corner - 0.5), at(0.5 - corner, corner - 0.5)], Color32::from_rgb(206, 212, 226));
+    for v in [-0.12, 0.08, 0.28] {
+        c.seg(at(-0.3, v), at(0.3, v), h * 0.06, Color32::from_rgb(126, 150, 200));
     }
 }

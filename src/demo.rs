@@ -19,14 +19,14 @@ const fn scene(name: &'static str, at: &'static [f32], hover: Option<(f32, f32)>
     Scene { name, at, hover, cues }
 }
 
-pub static SCENES: [Scene; 30] = [
-    scene("pill", &[1.5], None, &[(0.0, |i| i.set_snapshot(lone_team()))]),
+pub static SCENES: [Scene; 28] = [
+    scene("pill", &[1.5], None, &[(0.0, |i| i.set_snapshot(first(3)))]),
     scene("solo", &[1.5], None, &[(0.0, |i| i.set_snapshot(first(1)))]),
-    scene("split", &[0.8, 0.95, 1.1, 1.3, 2.6], None, &[(0.0, |i| i.set_snapshot(lone_team())), (0.6, |i| i.set_snapshot(sessions()))]),
-    scene("split-speak", &[2.5, 3.2], None, &[(0.0, |i| i.set_snapshot(sessions())), (2.4, |i| i.set_snapshot(moved(sessions())))]),
-    scene("split-crowd", &[2.4], None, &[(0.0, |i| i.set_snapshot(crowd()))]),
+    scene("stack", &[2.4], None, &[(0.0, |i| i.set_snapshot(sessions()))]),
+    scene("stack-crowd", &[2.4], None, &[(0.0, |i| i.set_snapshot(crowd()))]),
     scene("rest", &[1.5], None, &[(0.0, |i| i.set_snapshot(state(vec![])))]),
-    scene("result", &[11.0], None, &[(0.0, |i| { i.set_snapshot(first(1)); i.set_snapshot(state(vec![])); i.push_event(finished(false)); })]),
+    scene("result", &[7.0], None, &[(0.0, |i| { i.set_snapshot(first(1)); i.set_snapshot(state(vec![])); i.push_event(finished(false)); })]),
+    scene("result-panel", &[8.0], Some((-60.0, 110.0)), &[(0.0, |i| { i.set_snapshot(first(1)); i.set_snapshot(state(vec![])); i.push_event(finished(false)); })]),
     scene("rest-panel", &[2.0], Some((0.0, 8.0)), &[(0.0, |i| i.set_snapshot(state(vec![])))]),
     scene("panel", &[0.75, 2.6], Some((0.0, 8.0)), &[(0.0, |i| i.set_snapshot(team()))]),
     scene("panel-open", &[1.3, 3.0], Some((-200.0, 110.0)), &[(0.0, |i| i.set_snapshot(team()))]),
@@ -34,22 +34,20 @@ pub static SCENES: [Scene; 30] = [
     scene("panel-tick", &[2.75, 3.1, 4.0], Some((-200.0, 110.0)), &[(0.0, |i| i.set_snapshot(team())), (2.6, |i| i.set_snapshot(ticked(team())))]),
     scene("studio", &[1.5], None, &[(0.0, |i| i.set_snapshot(team())), (0.5, Island::open_studio)]),
     scene("cloud", &[3.0], Some((-200.0, 110.0)), &[(0.0, |i| { i.set_theme(PRESETS[1].1); i.set_snapshot(team()); })]),
-    scene("sakura-talk", &[1.7], None, &[(0.0, |i| { i.set_theme(PRESETS[3].1); i.set_snapshot(team()); i.push_event(talk(TalkKind::Message)); })]),
-    scene("sea-studio", &[1.5], None, &[(0.0, |i| { i.set_theme(PRESETS[2].1); i.set_snapshot(team()); }), (0.5, Island::open_studio)]),
+    scene("cloud-talk", &[1.2, 1.5], None, &[(0.0, |i| { i.set_theme(PRESETS[1].1); i.set_snapshot(team()); i.push_event(talk(TalkKind::Message)); })]),
     scene("panel-doubles", &[3.0], Some((-300.0, 110.0)), &[(0.0, |i| i.set_snapshot(sessions()))]),
     scene("panel-crowd", &[3.0], Some((40.0, 110.0)), &[(0.0, |i| i.set_snapshot(crowd()))]),
-    scene("panel-chat", &[2.3, 2.7, 3.2, 4.0], Some((0.0, 6.0)), &[(0.0, |i| i.set_snapshot(team())), (1.8, |i| i.push_event(talk(TalkKind::Message)))]),
-    scene("panel-leave", &[2.3, 2.8, 4.2], Some((0.0, 6.0)), &[(0.0, |i| i.set_snapshot(team())), (1.8, |i| { i.set_snapshot(without(team(), "helper")); i.push_event(talk(TalkKind::Report)); })]),
-    scene("done", &[0.45, 1.2, 2.4], None, &[(0.0, |i| { i.set_snapshot(team()); i.set_snapshot(without(team(), "lead")); i.push_event(finished(false)); })]),
-    scene("fail", &[1.6], None, &[(0.0, |i| { i.set_snapshot(team()); i.push_event(finished(true)); })]),
-    scene("say", &[1.4, 1.9, 3.0], None, &[(0.0, |i| i.set_snapshot(team())), (1.2, |i| i.set_snapshot(spoke("價格表接好了，手機上的欄寬也不擠了。接下來檢查每一頁在小螢幕的樣子，順便把首頁的圖片壓小一點，載入會快很多。")))]),
-    scene("say-short", &[3.0], None, &[(0.0, |i| i.set_snapshot(team())), (1.2, |i| i.set_snapshot(spoke("我先看現在的首頁。")))]),
-    scene("ask", &[0.7, 1.8], None, &[(0.0, |i| i.set_snapshot(asking()))]),
-    scene("talk", &[0.35, 0.95, 1.7, 3.0], None, &[(0.0, |i| { i.set_snapshot(team()); i.push_event(talk(TalkKind::Message)); })]),
-    scene("spawn", &[1.0, 1.8], None, &[(0.0, |i| { i.set_snapshot(team()); i.push_event(talk(TalkKind::Spawn)); })]),
-    scene("squad", &[0.8, 1.3, 1.7, 3.4], None, &[(0.0, |i| { i.set_snapshot(crowd()); dispatch(i); })]),
-    scene("squad-late", &[2.2, 3.4], None, &[(0.0, |i| { i.set_snapshot(team()); i.push_event(talk(TalkKind::Spawn)); }), (1.9, |i| i.push_event(hand(lead(), tester(), TalkKind::Spawn, "")))]),
-    scene("squad-report", &[1.0, 1.6, 3.2], None, &[(0.0, |i| { i.set_snapshot(crowd()); collect(i); })]),
+    scene("panel-chat", &[2.6, 2.9, 3.2, 4.0], Some((0.0, 6.0)), &[(0.0, |i| i.set_snapshot(team())), (1.8, |i| i.push_event(talk(TalkKind::Message)))]),
+    scene("panel-leave", &[2.8, 4.2], Some((0.0, 6.0)), &[(0.0, |i| i.set_snapshot(team())), (1.8, |i| { i.set_snapshot(without(team(), "helper")); i.push_event(talk(TalkKind::Report)); })]),
+    scene("done", &[0.4, 1.2, 4.5], None, &[(0.0, |i| { i.set_snapshot(sessions()); i.set_snapshot(without(sessions(), "s2")); i.push_event(Event::Finished { who: sessions().agents[3].who.clone(), text: "修好了。".into(), failed: false }); })]),
+    scene("fail", &[1.6, 6.0], None, &[(0.0, |i| fail(i))]),
+    scene("fail-panel", &[3.0], Some((-240.0, 110.0)), &[(0.0, |i| fail(i))]),
+    scene("ask", &[1.8], None, &[(0.0, |i| i.set_snapshot(asking()))]),
+    scene("ask-panel", &[3.0], Some((0.0, 6.0)), &[(0.0, |i| i.set_snapshot(asking()))]),
+    scene("talk", &[1.3, 1.6, 1.9, 2.2, 2.6, 2.9, 4.2], None, &[(0.0, |i| i.set_snapshot(team())), (1.0, |i| i.push_event(talk(TalkKind::Message)))]),
+    scene("squad", &[1.6, 1.9, 2.3, 4.6], None, &[(0.0, |i| i.set_snapshot(sessions())), (1.0, |i| { i.set_snapshot(crowd()); dispatch(i); })]),
+    scene("squad-report", &[1.0, 1.4], None, &[(0.0, |i| { i.set_snapshot(crowd()); i.set_snapshot(sessions_only()); collect(i); })]),
+    scene("handoff", &[1.2, 3.5], None, &[(0.0, |i| { i.set_snapshot(state(vec![agent(who("new", "審查登入流程", "kimi-k3", None), Mood::Think, 1, (0, &[]), (BUSY, &[]))])); i.push_event(talk(TalkKind::Handoff)); })]),
 ];
 
 fn who(id: &str, title: &str, model: &str, parent: Option<&str>) -> Persona {
@@ -61,19 +59,17 @@ fn away(mut who: Persona) -> Persona {
     who
 }
 
-fn agent(who: Persona, mood: Mood, minutes: i64, todos: (usize, &[&str]), (action, words): (&str, &[(bool, &str)])) -> Agent {
+fn agent(who: Persona, mood: Mood, minutes: i64, todos: (usize, &[&str]), (doing, words): (&str, &[&str])) -> Agent {
     let since = chrono::Utc::now().timestamp_millis() - minutes * 60_000;
-    let doing = if mood == Mood::Think { "思考中".into() } else { action.to_owned() };
     Agent {
         who,
         project: "island".into(),
         status: Status::Working,
         mood,
-        doing,
+        doing: doing.into(),
         since,
         todos: todos.1.iter().enumerate().map(|(i, text)| Todo { text: (*text).into(), state: progress(i, todos.0) }).collect(),
-        words: words.iter().map(|(thought, text)| Words { thought: *thought, text: (*text).into() }).collect(),
-        action: Some(action.into()),
+        words: words.iter().map(|w| (*w).into()).collect(),
         question: None,
     }
 }
@@ -111,18 +107,13 @@ fn first(n: usize) -> Snapshot {
     state(team().agents.into_iter().take(n).collect())
 }
 
-/// 只有一組人：不需要分裂。
-fn lone_team() -> Snapshot {
-    first(3)
-}
-
 pub fn team() -> Snapshot {
     use Mood::*;
     state(vec![
-        agent(lead(), Write, 12, (3, &["讀現在的首頁", "拆出共用版型", "換上新的主視覺", "把價格表接到新的版型", "檢查手機畫面"]), ("改 index.html", &[(false, "共用版型拆好了，現在把價格表接上去。"), (true, "價格表的欄寬在手機上會擠在一起，先看原本怎麼排。")])),
-        agent(helper(), Search, 3, (0, &[]), ("上網查資料", &[(true, "三家的計費單位不一樣，要先換算成每百萬字再比較。"), (false, "官網價格都找到了，正在核對折扣條件。")])),
-        agent(tester(), Run, 1, (1, &["跑單元測試", "跑整合測試", "修掉失敗的項目"]), ("cargo test --test flow", &[(false, "單元測試都過了，接著跑整合測試。")])),
-        agent(who("review", "審查登入流程", "gpt-6.3-astra", None), Think, 26, (1, &["看登入流程", "檢查密碼重設", "檢查鎖定規則", "整理建議"]), ("讀 auth.ts", &[])),
+        agent(lead(), Write, 12, (3, &["讀現在的首頁", "拆出共用版型", "換上新的主視覺", "把價格表接到新的版型", "檢查手機畫面"]), ("修改 index.html", &["共用版型拆好了，現在把價格表接上去。"])),
+        agent(helper(), Search, 3, (0, &[]), (BUSY, &["官網價格都找到了，正在核對折扣條件。"])),
+        agent(tester(), Run, 1, (1, &["跑單元測試", "跑整合測試", "修掉失敗的項目"]), (BUSY, &["單元測試都過了，接著跑整合測試。"])),
+        agent(who("review", "審查登入流程", "gpt-6.3-astra", None), Think, 26, (1, &["看登入流程", "檢查密碼重設", "檢查鎖定規則", "整理建議"]), (BUSY, &[])),
     ])
 }
 
@@ -131,8 +122,8 @@ fn sessions() -> Snapshot {
     use Mood::*;
     let mut agents = first(3).agents;
     agents.extend([
-        agent(who("s2", "修正登入後跳錯頁", "claude-opus-5-6", None), Run, 7, (2, &["看錯誤紀錄", "找出跳轉的地方", "重現問題", "修正", "補測試", "寫說明"]), ("pnpm test router", &[(true, "登入後的網址少了原本的路徑，可能是轉址時被清掉。")])),
-        agent(away(who("s3", "整理相簿備份", "claude-haiku-5-5", None)), Read, 41, (0, &[]), ("讀 backup.log", &[(false, "備份在第三個資料夾中斷了，我先看當時的紀錄。"), (true, "錯誤都出現在檔名很長的照片，可能是路徑長度超過上限。"), (false, "先確認上次備份停在哪裡。")])),
+        agent(who("s2", "修正登入後跳錯頁", "claude-opus-5-6", None), Run, 7, (2, &["看錯誤紀錄", "找出跳轉的地方", "重現問題", "修正", "補測試", "寫說明"]), (BUSY, &[])),
+        agent(away(who("s3", "整理相簿備份", "claude-haiku-5-5", None)), Read, 41, (0, &[]), ("讀取 backup.log", &["備份在第三個資料夾中斷了，我先看當時的紀錄。", "先確認上次備份停在哪裡。"])),
     ]);
     state(agents)
 }
@@ -140,15 +131,15 @@ fn sessions() -> Snapshot {
 /// 換到下一步。
 fn moved(mut s: Snapshot) -> Snapshot {
     let a = &mut s.agents[3];
-    (a.mood, a.doing) = (Mood::Write, "改 router.ts".into());
+    (a.mood, a.doing) = (Mood::Write, "修改 router.ts".into());
     s
 }
 
-/// 工作途中說了一段新的話。
-fn spoke(text: &str) -> Snapshot {
-    let mut s = team();
-    s.agents[0].words.insert(0, Words { thought: false, text: text.into() });
-    s
+/// 主導者出錯停下，其他人還在忙。
+fn fail(i: &mut Island) {
+    i.set_snapshot(team());
+    i.set_snapshot(without(team(), "lead"));
+    i.push_event(finished(true));
 }
 
 /// 做完一項待辦。
@@ -162,12 +153,12 @@ fn ticked(mut s: Snapshot) -> Snapshot {
 fn crowd() -> Snapshot {
     use Mood::*;
     let mut s = sessions();
-    s.agents.insert(3, agent(painter(), Write, 2, (0, &[]), ("改 hero.svg", &[])));
-    s.agents.insert(4, agent(who("sub", "把插圖壓小", "claude-haiku-5-5", Some("paint")), Run, 1, (0, &[]), ("svgo -f assets --multipass", &[])));
+    s.agents.insert(3, agent(painter(), Write, 2, (0, &[]), ("修改 hero.svg", &[])));
+    s.agents.insert(4, agent(who("sub", "把插圖壓小", "claude-haiku-5-5", Some("paint")), Run, 1, (0, &[]), (BUSY, &[])));
     s.agents.extend([
-        agent(who("k", "翻譯說明文件", "kimi-k3", None), Write, 4, (1, &["第一章", "第二章", "第三章"]), ("改 guide.md", &[])),
-        agent(who("q", "整理發票", "qwen4-35b", None), Search, 9, (0, &[]), ("找資料", &[])),
-        agent(who("g", "查當機原因", "grok-5", None), Think, 15, (0, &[]), ("讀 dump.log", &[])),
+        agent(who("k", "翻譯說明文件", "kimi-k3", None), Write, 4, (1, &["第一章", "第二章", "第三章"]), ("修改 guide.md", &[])),
+        agent(who("q", "整理發票", "qwen4-35b", None), Search, 9, (0, &[]), (BUSY, &[])),
+        agent(who("g", "查當機原因", "grok-5", None), Think, 15, (0, &[]), (BUSY, &[])),
     ]);
     s
 }
@@ -231,17 +222,17 @@ pub struct Show {
 
 static CUES: [Cue; 10] = [
     (0.0, |i| i.set_snapshot(first(1))),
-    (1.6, |i| { i.set_snapshot(crowd()); dispatch(i); }),
-    (9.6, |i| i.set_snapshot(moved(crowd()))),
-    (13.6, |i| i.push_event(talk(TalkKind::Message))),
-    (13.7, |i| i.push_event(hand(helper(), lead(), TalkKind::Message, "收到，那我先把另外兩欄補齊。"))),
-    (22.0, |i| i.set_snapshot(asking())),
-    (28.0, |i| i.set_snapshot(crowd())),
-    (29.0, |i| { i.set_snapshot(sessions_only()); collect(i); }),
-    (37.0, |i| { i.set_snapshot(without(sessions_only(), "lead")); i.push_event(finished(false)); }),
-    (45.0, |i| i.set_snapshot(first(0))),
+    (2.0, |i| { i.set_snapshot(crowd()); dispatch(i); }),
+    (7.0, |i| i.set_snapshot(moved(crowd()))),
+    (9.0, |i| i.push_event(talk(TalkKind::Message))),
+    (9.1, |i| i.push_event(hand(helper(), lead(), TalkKind::Message, "收到，那我先把另外兩欄補齊。"))),
+    (16.0, |i| i.set_snapshot(asking())),
+    (21.0, |i| i.set_snapshot(crowd())),
+    (23.0, |i| { i.set_snapshot(sessions_only()); collect(i); }),
+    (29.0, |i| { i.set_snapshot(without(sessions_only(), "lead")); i.push_event(finished(false)); }),
+    (34.0, |i| i.set_snapshot(first(0))),
 ];
-const SHOW_LENGTH: f32 = 48.0;
+const SHOW_LENGTH: f32 = 38.0;
 
 /// 隊友都交件之後，剩下各自開的對話。
 fn sessions_only() -> Snapshot {

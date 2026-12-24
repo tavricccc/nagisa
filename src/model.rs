@@ -37,13 +37,6 @@ pub struct Home {
     pub name: String,
 }
 
-/// 工作途中的一段思考，或說出口的一段話。
-#[derive(Clone, Debug, PartialEq)]
-pub struct Words {
-    pub thought: bool,
-    pub text: String,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
     Done,
@@ -57,22 +50,23 @@ pub struct Todo {
     pub state: Progress,
 }
 
+/// 沒有更具體的可說時，畫面上寫的字。
+pub const BUSY: &str = "處理中";
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Agent {
     pub who: Persona,
     pub project: String,
     pub status: Status,
     pub mood: Mood,
-    /// 一句話說明正在做什麼
+    /// 正在讀寫哪個檔案；其他動作一律是「處理中」
     pub doing: String,
     /// 開工時間（Unix 毫秒）
     pub since: i64,
     /// 她自己列的待辦清單
     pub todos: Vec<Todo>,
-    /// 最近的思考與說的話，新的在前
-    pub words: Vec<Words>,
-    /// 最近一個動作；指令照原文
-    pub action: Option<String>,
+    /// 最近說的話，新的在前
+    pub words: Vec<String>,
     pub question: Option<Question>,
 }
 

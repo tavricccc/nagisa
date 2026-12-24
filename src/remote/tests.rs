@@ -62,10 +62,9 @@ fn people_on_another_machine_come_with_details() {
     let (mut w, mut t3) = (Watcher::default(), Fake { threads: vec![thread("a", "running", None)], ..Default::default() });
     let (agents, events) = look(&mut w, &mut t3);
     let a = &agents[0];
-    assert_eq!((a.who.home.as_ref().unwrap().name.as_str(), a.project.as_str(), a.doing.as_str()), ("書房", "island", "cargo test"));
+    assert_eq!((a.who.home.as_ref().unwrap().name.as_str(), a.project.as_str(), a.doing.as_str()), ("書房", "island", "處理中"));
     assert_eq!(a.todos.iter().map(|t| (t.text.as_str(), t.state)).collect::<Vec<_>>(), [("讀程式", Progress::Done), ("跑測試", Progress::Doing), ("交件", Progress::Waiting)]);
-    assert_eq!(a.action.as_deref(), Some("cargo test"));
-    assert_eq!(a.words, [Words { thought: false, text: "好了".into() }]);
+    assert_eq!(a.words, ["好了"]);
     assert!(events.is_empty() && a.question.is_none());
     // 沒有變化就不再重讀內容。
     t3.asked.clear();

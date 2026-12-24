@@ -225,7 +225,7 @@ impl eframe::App for App {
         let actions = island.step(self.clock, dt.min(0.1), pointer);
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| island.paint(ui));
 
-        let r = island.hull();
+        let r = island.rect();
         let px = |v: f32| (v * ppp).round() as i32;
         let hit = if island.concealed() { (0, 0, 0, 0) } else { (px(r.left()), px(r.top()), px(r.right()), px(r.bottom())) };
         self.shell.set_layout(Layout { size: physical(CANVAS, ctx), island: hit });

@@ -10,11 +10,10 @@ fn agent(id: &str, question: Option<&str>) -> Agent {
         project: "p".into(),
         status: if question.is_some() { Status::Asking } else { Status::Working },
         mood: Mood::Run,
-        doing: "執行 cargo".into(),
+        doing: "修改 a.rs".into(),
         since: 1,
         todos: vec![],
         words: vec![],
-        action: None,
         question: question.map(|q| Question { text: q.into(), options: vec![] }),
     }
 }
@@ -39,70 +38,93 @@ fn run(island: &mut Island, clock: &mut f32, seconds: f32, at: Option<Pos2>) -> 
 
 const TOP: Option<Pos2> = Some(Pos2::new(CANVAS.x / 2.0, 8.0));
 
-#[test]
-fn finishing_pops_up_then_folds_back() {
-    let (mut i, mut t) = (Island::default(), 0.0);
-    i.set_snapshot(state(vec![agent("a", None)]));
-    run(&mut i, &mut t, 1.0, None);
-    assert_eq!(i.view(), View::Pill);
-    i.push_event(Event::Finished { who: who("b", "gpt", None), text: "好".into(), failed: false });
-    let actions = run(&mut i, &mut t, 1.0, None);
-    assert_eq!((i.view(), actions), (View::Popup, vec![Action::Chime(Tone::Done)]));
-    assert!(i.rect().height() > 150.0);
-    run(&mut i, &mut t, DONE_STAY + 0.5, None);
-    assert_eq!(i.view(), View::Pill);
-    assert!(i.rect().height() < 40.0);
+fn done(id: &str, failed: bool) -> Event {
+    Event::Finished { who: who(id, "gpt", None), text: "好".into(), failed }
+}
+
+fn left_to_right(i: &Island) -> Option<(Vec<String>, Vec<String>)> {
+    i.act.as_ref().map(|a| (a.left.clone(), a.right.clone()))
+}
+
+fn sides(left: &[&str], right: &[&str]) -> Option<(Vec<String>, Vec<String>)> {
+    let own = |s: &[&str]| s.iter().map(|x| (*x).to_owned()).collect();
+    Some((own(left), own(right)))
 }
 
 #[test]
-fn hovering_holds_the_popup() {
+fn nothing_opens_by_itself() {
     let (mut i, mut t) = (Island::default(), 0.0);
-    i.set_snapshot(state(vec![]));
-    i.push_event(Event::Finished { who: who("b", "gpt", None), text: "好".into(), failed: false });
+    i.set_snapshot(state(vec![agent("a", None), agent("b", None)]));
     run(&mut i, &mut t, 1.0, None);
-    run(&mut i, &mut t, 20.0, TOP);
-    assert_eq!(i.view(), View::Popup);
-}
-
-#[test]
-fn question_interrupts_talk_and_leaves_once_answered() {
-    let (mut i, mut t) = (Island::default(), 0.0);
-    i.set_snapshot(state(vec![agent("a", None)]));
+    i.set_snapshot(state(vec![Agent { words: vec!["新的話".into()], ..agent("a", None) }, agent("b", Some("要哪個？"))]));
     i.push_event(talk());
-    run(&mut i, &mut t, 0.5, None);
-    assert!(matches!(i.popup, Some(Playing { what: Popup::Talk { .. }, .. })));
-    i.set_snapshot(state(vec![agent("a", Some("要哪個？"))]));
-    run(&mut i, &mut t, 0.1, None);
-    assert!(matches!(i.popup, Some(Playing { what: Popup::Ask { .. }, .. })));
-    // 同一題重複回報不會再彈
-    i.set_snapshot(state(vec![agent("a", Some("要哪個？"))]));
-    assert!(i.queue.is_empty());
-    i.set_snapshot(state(vec![agent("a", None)]));
-    run(&mut i, &mut t, 0.1, None);
-    assert_eq!(i.view(), View::Pill);
+    i.push_event(done("c", false));
+    i.push_event(done("d", true));
+    for _ in 0..600 {
+        run(&mut i, &mut t, 1.0 / 60.0, None);
+        assert_eq!(i.view(), View::Pill);
+        assert!(i.rect().height() < 40.0);
+    }
 }
 
 #[test]
-fn hover_opens_the_panel_and_talk_waits() {
+fn the_most_urgent_sound_plays_once() {
     let (mut i, mut t) = (Island::default(), 0.0);
-    i.set_snapshot(state(vec![agent("a", None)]));
+    i.push_event(done("c", false));
+    i.set_snapshot(state(vec![agent("a", Some("要哪個？"))]));
+    i.push_event(done("d", true));
+    assert_eq!(run(&mut i, &mut t, 0.5, None), vec![Action::Chime(Tone::Ask)]);
+    // 同一題重複回報不會再響
+    i.set_snapshot(state(vec![agent("a", Some("要哪個？"))]));
+    assert!(run(&mut i, &mut t, 0.5, None).is_empty());
+}
+
+#[test]
+fn a_question_comes_first_and_stays_until_answered() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_snapshot(state(vec![agent("a", None), agent("b", None)]));
     run(&mut i, &mut t, 1.0, None);
-    run(&mut i, &mut t, 0.5, TOP);
-    assert_eq!(i.view(), View::Panel);
+    assert_eq!(i.status().0, BUSY);
+    let front = |i: &Island| i.stage.actors.iter().min_by(|a, b| a.slot.pos.total_cmp(&b.slot.pos)).unwrap().agent.who.id.clone();
+    assert_eq!(front(&i), "a");
+    i.set_snapshot(state(vec![agent("a", None), agent("b", Some("要哪個？"))]));
+    // 有人在等回覆時，傳話不搶畫面
     i.push_event(talk());
-    run(&mut i, &mut t, 1.0, TOP);
-    assert_eq!(i.view(), View::Panel);
-    run(&mut i, &mut t, 0.6, None);
-    assert_eq!(i.view(), View::Popup);
+    run(&mut i, &mut t, 60.0, None);
+    assert_eq!((front(&i).as_str(), i.status().0, i.act.is_none()), ("b", "想問你", true));
+    i.set_snapshot(state(vec![agent("a", None), agent("b", None)]));
+    run(&mut i, &mut t, 1.0, None);
+    assert_eq!((front(&i).as_str(), i.status().0), ("a", BUSY));
+}
+
+#[test]
+fn a_failure_waits_to_be_seen_but_a_success_leaves() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_snapshot(state(vec![agent("a", None), agent("b", None), agent("c", None)]));
+    run(&mut i, &mut t, 1.0, None);
+    i.set_snapshot(state(vec![agent("c", None)]));
+    i.push_event(done("a", true));
+    i.push_event(done("b", false));
+    run(&mut i, &mut t, 60.0, None);
+    assert!(i.stage.find("a").is_some() && i.stage.find("b").is_none());
+    // 滑鼠只是掃過去不算看到
+    run(&mut i, &mut t, 0.2, TOP);
+    run(&mut i, &mut t, 2.0, None);
+    assert!(i.stage.find("a").is_some());
+    run(&mut i, &mut t, 2.0, TOP);
+    assert!(i.stage.find("a").is_some(), "看的時候還在");
+    run(&mut i, &mut t, 2.0, None);
+    assert!(i.stage.find("a").is_none());
 }
 
 #[test]
 fn chatter_never_piles_up() {
-    let mut i = Island::default();
+    let (mut i, mut t) = (Island::default(), 0.0);
     for _ in 0..20 {
         i.push_event(talk());
     }
-    assert_eq!(i.queue.len(), 3);
+    run(&mut i, &mut t, 11.0, None);
+    assert!(!i.chatting());
 }
 
 #[test]
@@ -139,23 +161,51 @@ fn hand(from: &str, to: &str, kind: TalkKind) -> Event {
 }
 
 #[test]
-fn each_team_becomes_its_own_drop_and_merges_back_before_opening() {
+fn everyone_shares_one_overlapping_stack() {
     let (mut i, mut t) = (Island::default(), 0.0);
-    i.set_snapshot(state(vec![agent("a", None), helper("a1", "a")]));
-    run(&mut i, &mut t, 1.5, None);
-    assert!(i.drops.is_empty(), "只有一組人時不分裂");
-    i.set_snapshot(state(vec![agent("a", None), helper("a1", "a"), agent("b", None), agent("c", None)]));
+    i.set_snapshot(state(vec![agent("a", None), helper("a1", "a"), agent("b", None)]));
     run(&mut i, &mut t, 2.0, None);
-    assert_eq!(i.drops.len(), 2);
-    let hull = i.hull();
-    assert!(hull.left() < i.rect().left() - 20.0 && hull.right() > i.rect().right() + 20.0, "左右各一滴");
-    // 滑鼠碰到最外側的水滴也會展開，而且不會因為面板比較窄又關掉。
-    let edge = Some(Pos2::new(hull.right() - 6.0, 12.0));
-    run(&mut i, &mut t, 0.5, edge);
-    assert_eq!(i.view(), View::Panel);
-    assert!(i.drops.iter().all(|d| d.split.pos < 0.05));
-    run(&mut i, &mut t, 2.0, edge);
-    assert_eq!(i.view(), View::Panel);
+    let x: Vec<f32> = i.stage.actors.iter().map(|a| a.slot.pos).collect();
+    assert!(x.windows(2).all(|w| (8.0..18.0).contains(&(w[1] - w[0]))), "後一個被蓋住約一半：{x:?}");
+    assert_eq!(i.more, 0);
+}
+
+#[test]
+fn both_sides_part_and_paper_flies_then_they_stack_again() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_snapshot(state(vec![agent("lead", None), helper("x", "lead"), agent("b", None)]));
+    run(&mut i, &mut t, 1.0, None);
+    let width = i.rect().width();
+    i.push_event(hand("lead", "x", TalkKind::Message));
+    i.push_event(hand("x", "lead", TalkKind::Message));
+    run(&mut i, &mut t, 1.0, None);
+    assert_eq!(left_to_right(&i), sides(&["lead"], &["x"]));
+    let slot = |i: &Island, id: &str| i.stage.find(id).unwrap().slot.pos;
+    assert!(slot(&i, "x") - slot(&i, "lead") > 90.0);
+    assert_eq!(i.stage.find("b").unwrap().seat.target, 0.0, "旁人讓開");
+    // 回話時不換邊
+    run(&mut i, &mut t, 2.4, None);
+    assert_eq!(left_to_right(&i), sides(&["lead"], &["x"]));
+    run(&mut i, &mut t, 3.0, None);
+    assert!(i.act.is_none() && (i.rect().width() - width).abs() < 1.0);
+    assert!(slot(&i, "x") - slot(&i, "lead") < 18.0);
+}
+
+#[test]
+fn a_crew_is_dispatched_together_and_strangers_show_up_for_it() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_snapshot(state(vec![agent("lead", None)]));
+    for id in ["x", "y", "z"] {
+        i.push_event(hand("lead", id, TalkKind::Spawn));
+    }
+    i.push_event(hand("x", "lead", TalkKind::Report));
+    run(&mut i, &mut t, 0.5, None);
+    assert_eq!(left_to_right(&i), sides(&["lead"], &["x", "y", "z"]));
+    // 交件是另一幕
+    run(&mut i, &mut t, 3.0, None);
+    assert_eq!(left_to_right(&i), sides(&["lead"], &["x"]));
+    run(&mut i, &mut t, 5.0, None);
+    assert_eq!(i.stage.actors.len(), 1, "客人演完就離開");
 }
 
 #[test]
@@ -169,7 +219,7 @@ fn many_teams_stay_inside_the_window() {
     i.set_snapshot(state(agents));
     for _ in 0..240 {
         run(&mut i, &mut t, 1.0 / 60.0, None);
-        assert!(i.hull().left() >= 0.0 && i.hull().right() <= CANVAS.x, "{:?}", i.hull());
+        assert!(i.rect().left() >= 0.0 && i.rect().right() <= CANVAS.x, "{:?}", i.rect());
     }
 }
 
@@ -187,34 +237,6 @@ fn sessions_of_the_same_model_look_different_and_stay_so() {
 }
 
 #[test]
-fn dispatching_a_crew_plays_as_one_scene() {
-    let (mut i, mut t) = (Island::default(), 0.0);
-    i.set_snapshot(state(vec![agent("lead", None)]));
-    i.push_event(hand("lead", "x", TalkKind::Spawn));
-    i.push_event(hand("lead", "y", TalkKind::Spawn));
-    assert_eq!(i.queue.len(), 1);
-    run(&mut i, &mut t, 1.0, None);
-    // 演到一半才派出的人直接加入；交件則是另一幕。
-    i.push_event(hand("lead", "z", TalkKind::Spawn));
-    i.push_event(hand("x", "lead", TalkKind::Report));
-    assert!(matches!(&i.popup, Some(Playing { what: Popup::Squad { members, .. }, .. }) if members.len() == 3));
-    assert_eq!(i.queue.len(), 1);
-}
-
-#[test]
-fn a_reply_continues_the_scene_without_swapping_sides() {
-    let (mut i, mut t) = (Island::default(), 0.0);
-    i.set_snapshot(state(vec![agent("a", None)]));
-    i.push_event(hand("lead", "x", TalkKind::Message));
-    i.push_event(hand("x", "lead", TalkKind::Message));
-    run(&mut i, &mut t, 0.2, None);
-    while i.queue.len() == 1 {
-        run(&mut i, &mut t, 0.1, None);
-    }
-    assert!(matches!(&i.popup, Some(Playing { what: Popup::Talk { left: Some(left), .. }, .. }) if left == "lead"));
-}
-
-#[test]
 fn talk_between_people_on_the_open_panel_plays_right_there() {
     let (mut i, mut t) = (Island::default(), 0.0);
     i.set_snapshot(state(vec![agent("lead", None), helper("x", "lead")]));
@@ -222,7 +244,7 @@ fn talk_between_people_on_the_open_panel_plays_right_there() {
     run(&mut i, &mut t, 0.5, TOP);
     i.set_snapshot(state(vec![agent("lead", None)]));
     i.push_event(hand("x", "lead", TalkKind::Report));
-    assert!(i.queue.is_empty() && i.chatting());
+    assert!(i.chatting() && i.view() == View::Panel);
     run(&mut i, &mut t, 3.0, TOP);
     assert!(i.stage.find("x").is_some(), "話說完才下台");
     run(&mut i, &mut t, 3.0, TOP);
@@ -249,8 +271,6 @@ fn the_theme_follows_the_drag_and_is_saved_on_release() {
     let (mut i, mut t) = (Island::default(), 0.0);
     i.set_snapshot(state(vec![agent("a", None)]));
     i.open_studio();
-    // 調主題時不被提示打斷
-    i.push_event(Event::Finished { who: who("b", "gpt", None), text: "好".into(), failed: false });
     play(&mut i, &mut t, 60, Pointer::default());
     assert_eq!(i.view(), View::Studio);
     let origin = i.rect().min;
@@ -272,10 +292,10 @@ fn the_theme_follows_the_drag_and_is_saved_on_release() {
     let saved = play(&mut i, &mut t, 1, at(195.0, 32.0));
     assert_eq!(saved, vec![Action::Restyle { theme: Theme::default(), mine: Some(mine) }]);
 
-    // 按完成：收起來，剛才等著的提示才出現
+    // 按完成：收起來
     play(&mut i, &mut t, 1, Pointer { clicked: true, ..at(526.0, 202.0) });
     play(&mut i, &mut t, 10, Pointer::default());
-    assert_eq!(i.view(), View::Popup);
+    assert_eq!(i.view(), View::Pill);
 }
 
 #[test]
@@ -292,7 +312,7 @@ fn nothing_to_show_means_no_waiting_around() {
     let (mut i, mut t) = (Island { hide_when_idle: true, ..Default::default() }, 0.0);
     i.set_snapshot(state(vec![agent("a", None)]));
     run(&mut i, &mut t, 2.0, None);
-    // 使用者自己按停：沒有成果，也不會彈提示
+    // 使用者自己按停：沒有成果
     i.set_snapshot(state(vec![]));
     run(&mut i, &mut t, 2.0, None);
     assert!(i.concealed());
@@ -324,65 +344,11 @@ fn the_last_result_shrinks_lingers_then_leaves_until_someone_works_again() {
     assert!(!i.concealed(), "有人在工作就一直在");
     i.set_snapshot(state(vec![]));
     i.push_event(Event::Finished { who: who("a", "gpt", None), text: "好".into(), failed: false });
-    run(&mut i, &mut t, DONE_STAY + 1.0, None);
-    assert!(i.view() == View::Pill && !i.concealed(), "先縮回膠囊");
-    run(&mut i, &mut t, IDLE_STAY + 1.5, None);
+    run(&mut i, &mut t, 4.0, None);
+    assert!(!i.concealed(), "結果多留幾秒");
+    run(&mut i, &mut t, IDLE_STAY + 2.0, None);
     assert!(i.concealed(), "過幾秒才收起來");
     i.set_snapshot(state(vec![agent("b", None)]));
     run(&mut i, &mut t, 1.0, None);
     assert!(!i.concealed());
-}
-
-fn speaking(id: &str, lines: &[(bool, &str)]) -> Agent {
-    let words = lines.iter().map(|(thought, text)| Words { thought: *thought, text: (*text).into() }).collect();
-    Agent { words, ..agent(id, None) }
-}
-
-fn saying(i: &Island) -> Option<&str> {
-    match &i.popup.as_ref()?.what {
-        Popup::Say { text, .. } => Some(text),
-        _ => None,
-    }
-}
-
-#[test]
-fn new_words_open_the_island_once_and_fold_back() {
-    let (mut i, mut t) = (Island::default(), 0.0);
-    i.set_snapshot(state(vec![speaking("a", &[(false, "早就說過的話")])]));
-    run(&mut i, &mut t, 1.0, None);
-    assert_eq!(i.view(), View::Pill, "進場前說的不補報");
-    i.set_snapshot(state(vec![speaking("a", &[(true, "想一想"), (false, "早就說過的話")])]));
-    run(&mut i, &mut t, 0.5, None);
-    assert_eq!(i.view(), View::Pill, "思考不彈");
-    i.set_snapshot(state(vec![speaking("a", &[(false, "接著改版")])]));
-    run(&mut i, &mut t, 0.5, None);
-    assert_eq!((i.view(), saying(&i)), (View::Popup, Some("接著改版")));
-    // 同一段話越寫越長：原地更新
-    i.set_snapshot(state(vec![speaking("a", &[(false, "接著改版型的欄寬")])]));
-    assert_eq!((saying(&i), i.queue.len()), (Some("接著改版型的欄寬"), 0));
-    run(&mut i, &mut t, 8.0, None);
-    assert_eq!(i.view(), View::Pill);
-    i.set_snapshot(state(vec![speaking("a", &[(false, "接著改版型的欄寬，再檢查手機")])]));
-    run(&mut i, &mut t, 0.5, None);
-    assert_eq!(i.view(), View::Pill, "收掉後不因為同一段話再彈");
-}
-
-#[test]
-fn words_stay_quiet_for_helpers_and_the_open_panel_and_yield_to_results() {
-    let (mut i, mut t) = (Island::default(), 0.0);
-    let team = |lead: &str, kid: &str| state(vec![speaking("a", &[(false, lead)]), Agent { who: who("k", "claude", Some("a")), ..speaking("k", &[(false, kid)]) }]);
-    i.set_snapshot(team("一", "二"));
-    i.set_snapshot(team("一", "隊友說話"));
-    assert!(i.queue.is_empty());
-    run(&mut i, &mut t, 1.0, TOP);
-    assert_eq!(i.view(), View::Panel);
-    i.set_snapshot(team("面板上看得到", "隊友說話"));
-    assert!(i.queue.is_empty());
-    run(&mut i, &mut t, 1.0, None);
-    i.set_snapshot(team("全部做好", "隊友說話"));
-    run(&mut i, &mut t, 0.5, None);
-    assert!(saying(&i).is_some());
-    i.push_event(Event::Finished { who: who("a", "gpt", None), text: "全部做好".into(), failed: false });
-    run(&mut i, &mut t, 0.1, None);
-    assert!(matches!(i.popup, Some(Playing { what: Popup::Done { .. }, .. })));
 }

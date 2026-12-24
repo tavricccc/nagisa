@@ -3,7 +3,7 @@ use super::*;
 use crate::chara::charm::{self, VARIANTS};
 
 /// 收工後在台上多留的秒數（打勾、鞠躬下台）。
-const LINGER: f32 = 2.2;
+const LINGER: f32 = 3.0;
 
 /// 一個人的長相：同一張立繪的第幾位分身，以及她的代表色。
 #[derive(Clone, Copy)]
@@ -18,6 +18,8 @@ pub(super) struct Look {
 pub(super) struct Exit {
     pub at: f32,
     pub failed: Option<bool>,
+    /// 失敗要留到使用者看過才下台
+    pub held: bool,
 }
 
 pub(super) struct Actor {
@@ -32,8 +34,10 @@ pub(super) struct Actor {
     pub open: Spring,
     /// 待辦清單捲到第幾項
     pub focus: Spring,
-    /// 膠囊上輪到她被播報的程度
-    pub spot: Spring,
+    /// 膠囊上的位置、露面的程度（0 = 讓開或放不下）與前後順序
+    pub slot: Spring,
+    pub seat: Spring,
+    pub depth: usize,
     /// 上次換動作的時間與換之前的說明
     pub changed: f32,
     pub before: String,
@@ -52,7 +56,9 @@ impl Actor {
             presence: Spring::new(0.0, 210.0, 0.78),
             open: Spring::new(0.0, 230.0, 0.86),
             focus: Spring::new(at, 120.0, 0.85),
-            spot: Spring::new(0.0, 160.0, 0.9),
+            slot: Spring::new(0.0, 190.0, 0.82),
+            seat: Spring::new(0.0, 260.0, 0.95),
+            depth: 0,
             changed: t,
             before: String::new(),
             ticked: f32::NEG_INFINITY,
@@ -92,8 +98,23 @@ impl Actor {
         self.agent.status == Status::Asking && self.exit.is_none()
     }
 
-    pub fn working(&self) -> bool {
-        self.agent.status == Status::Working && self.exit.is_none()
+    pub fn failed(&self) -> bool {
+        self.exit.is_some_and(|e| e.failed == Some(true))
+    }
+
+    /// 坐到膠囊上的 `x`；還沒露面的直接出現在那裡，不從別處滑過來。
+    pub fn sit(&mut self, x: f32, shown: bool, depth: usize) {
+        if self.seat.pos < 0.01 {
+            self.slot.snap(x);
+        }
+        self.slot.target = x;
+        self.seat.target = f32::from(shown);
+        self.depth = depth;
+    }
+
+    /// 面板上能不能攤開細節。
+    pub fn readable(&self) -> bool {
+        self.exit.is_none_or(|e| e.held)
     }
 }
 
@@ -134,7 +155,7 @@ impl Stage {
         for mut actor in old {
             let id = actor.agent.who.id.clone();
             if !agents.iter().any(|a| a.who.id == id) {
-                actor.exit.get_or_insert(Exit { at: t, failed: None });
+                actor.exit.get_or_insert(Exit { at: t, failed: None, held: false });
                 let at = before.and_then(|b| self.actors.iter().position(|a| a.agent.who.id == b)).map_or(0, |i| i + 1);
                 self.actors.insert(at, actor);
             }
@@ -152,10 +173,45 @@ impl Stage {
         self.actors.iter().find(|a| a.agent.who.id == id)
     }
 
-    /// 事件說明了她為什麼離開。
-    pub fn bow(&mut self, id: &str, failed: bool) {
-        if let Some(exit) = self.actors.iter_mut().find(|a| a.agent.who.id == id).and_then(|a| a.exit.as_mut()) {
-            exit.failed = Some(failed);
+    /// 不在場的人被事件提到時，請她上台露個臉；已經在場就不動。
+    pub fn invite(&mut self, who: &Persona, t: f32) {
+        if self.find(&who.id).is_some() {
+            return;
+        }
+        let agent = Agent {
+            who: who.clone(),
+            project: String::new(),
+            status: Status::Waiting,
+            mood: Mood::Listen,
+            doing: String::new(),
+            since: 0,
+            todos: Vec::new(),
+            words: Vec::new(),
+            question: None,
+        };
+        let lead = who.parent.as_ref().and_then(|p| self.actors.iter().position(|a| a.agent.who.id == *p));
+        let mut guest = Actor::new(agent, t);
+        guest.exit = Some(Exit { at: t, failed: None, held: false });
+        guest.helper = lead.is_some();
+        guest.level = lead.map_or(0, |i| self.actors[i].level + 1);
+        self.actors.insert(lead.map_or(self.actors.len(), |i| i + 1), guest);
+        self.look(who);
+    }
+
+    /// 事件說明了她為什麼離開。`held` 表示要留到使用者看過。
+    pub fn bow(&mut self, id: &str, failed: bool, text: &str, held: bool) {
+        let Some(a) = self.actors.iter_mut().find(|a| a.agent.who.id == id) else { return };
+        let Some(exit) = &mut a.exit else { return };
+        (exit.failed, exit.held) = (Some(failed), held);
+        if !text.is_empty() && a.agent.words.first().is_none_or(|w| w != text) {
+            a.agent.words.insert(0, text.to_owned());
+        }
+    }
+
+    /// 使用者看過了，留著的人可以下台。
+    pub fn seen(&mut self) {
+        for exit in self.actors.iter_mut().filter_map(|a| a.exit.as_mut()) {
+            exit.held = false;
         }
     }
 
@@ -164,14 +220,13 @@ impl Stage {
         for a in &mut self.actors {
             let stay = match a.exit {
                 None => true,
-                Some(Exit { at, failed: Some(_) }) => t - at < LINGER || speaking.contains(&a.agent.who.id),
-                Some(_) => false,
+                Some(e) => e.held || e.failed.is_some() && t - e.at < LINGER || speaking.contains(&a.agent.who.id),
             };
             a.presence.target = f32::from(stay);
-            if a.exit.is_some() {
+            if !a.readable() {
                 a.open.target = 0.0;
             }
-            for s in [&mut a.presence, &mut a.open, &mut a.focus, &mut a.spot] {
+            for s in [&mut a.presence, &mut a.open, &mut a.focus, &mut a.slot, &mut a.seat] {
                 s.step(dt);
             }
         }
@@ -181,7 +236,7 @@ impl Stage {
     /// 還有動畫沒跑完，需要每一幀都畫。
     pub fn moving(&self, t: f32) -> bool {
         self.actors.iter().any(|a| {
-            a.exit.is_some() || t - a.changed < 0.8 || t - a.ticked < 1.0 || [&a.presence, &a.open, &a.focus, &a.spot].iter().any(|s| !s.settled(1.0))
+            a.exit.is_some_and(|e| t - e.at < LINGER) || t - a.changed < 0.8 || t - a.ticked < 1.0 || [&a.presence, &a.open, &a.focus, &a.seat].iter().any(|s| !s.settled(1.0)) || !a.slot.settled(20.0)
         })
     }
 

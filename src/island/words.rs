@@ -37,15 +37,6 @@ pub(super) fn model_name(model: &str) -> String {
     words.join(" ")
 }
 
-/// 一段內文，逐行浮現。`since` 為出場後的秒數。
-#[allow(clippy::too_many_arguments)]
-pub(super) fn paragraph(c: &Card, x: f32, y: f32, text: &str, w: f32, lines: usize, since: f32) {
-    for (i, line) in c.wrap(text, 12.5, W::Regular, w, lines).iter().enumerate() {
-        let k = smoothstep(0.0, 0.3, since - 0.28 - i as f32 * 0.08);
-        c.faded(k).text(x, y + i as f32 * 18.5 + (1.0 - k) * 7.0, line, 12.5, W::Regular, c.skin.body, H::Left);
-    }
-}
-
 /// 像在說話一樣一個字一個字出現；行寬事先排好，字不會跳行。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn type_out(c: &Card, x: f32, y: f32, lines: &[String], size: f32, leading: f32, color: Color32, since: f32) {
