@@ -189,3 +189,32 @@ fn tool_names_become_plain_words() {
     assert_eq!(command("cd ~/.t3; python - <<'E'\nx"), "執行 python");
     assert_eq!(command("\"C:/Program Files/x/app.exe\" --a"), "執行 app");
 }
+
+#[test]
+fn recent_steps_and_current_todo_are_listed() {
+    let mut lab = Lab::new("steps");
+    lab.thread("a", "claude-opus-5-6", None);
+    lab.run("r", "a", "running");
+    lab.item("1", "a", "r", "dynamic_tool", "completed", r#"{"toolName":"Read","input":{"file_path":"/x/main.rs"}}"#);
+    lab.item("2", "a", "r", "file_change", "completed", r#"{"fileName":"/x/main.rs"}"#);
+    lab.item("3", "a", "r", "reasoning", "completed", "{}");
+    lab.item("4", "a", "r", "file_change", "completed", r#"{"fileName":"/x/main.rs"}"#);
+    lab.item("5", "a", "r", "command_execution", "running", r#"{"input":"cargo test"}"#);
+    let steps = r#"{"steps":[{"text":"讀程式","status":"completed"},{"text":"跑測試","status":"running"},{"text":"交件","status":"pending"}]}"#;
+    lab.db.execute("INSERT INTO orchestration_v2_projection_plans VALUES('p','r','todo_list',?1)", [steps]).unwrap();
+    let a = &lab.poll().0[0];
+    let list: Vec<_> = a.steps.iter().map(|s| (s.text.as_str(), s.times)).collect();
+    assert_eq!(list, [("執行 cargo", 1), ("改 main.rs", 2), ("讀 main.rs", 1)]);
+    assert_eq!((a.plan, a.todo.as_deref()), (Some((1, 3)), Some("跑測試")));
+}
+
+#[test]
+fn a_helper_that_failed_is_not_celebrated() {
+    let mut lab = Lab::new("setback");
+    lab.thread("lead", "claude-opus-5-6", None);
+    lab.run("r1", "lead", "running");
+    lab.helper("lead", "kid", "running");
+    lab.poll();
+    lab.helper("lead", "kid", "failed");
+    assert!(matches!(&lab.poll().1[..], [Event::Talk { kind: TalkKind::Setback, .. }]));
+}

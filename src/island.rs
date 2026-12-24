@@ -4,6 +4,7 @@ use crate::chara::puppet::{Library, Mood, Puppet, Stand};
 use crate::chara::roster::{self, Figure};
 use crate::mask::Mask;
 use crate::model::*;
+use crate::rim;
 use crate::upstream::anim::{approach, smoothstep, Spring};
 use crate::upstream::fluid::Fluid;
 use crate::upstream::paint::{mix, Card};
@@ -12,7 +13,18 @@ use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 
-mod views;
+mod panel;
+mod pill;
+mod popup;
+mod stage;
+mod theatre;
+mod words;
+
+use panel::{Chat, Spot};
+use pill::{Droplet, Line};
+use stage::{Actor, Exit, Look, Stage};
+use theatre::Member;
+use words::{elapsed, model_name, paragraph, scrim, type_out};
 
 /// 視窗畫布（邏輯點）。島永遠在頂端置中，其餘部分透明且滑鼠可穿透。
 pub const CANVAS: Vec2 = Vec2::new(960.0, 290.0);
@@ -26,13 +38,31 @@ const LEAVE_DELAY: f32 = 0.22;
 /// 提示停留秒數；滑鼠停在上面時不倒數。
 const DONE_STAY: f32 = 7.0;
 const ASK_STAY: f32 = 14.0;
-const TALK_STAY: f32 = 4.6;
+const TALK_STAY: f32 = 4.8;
+/// 團體場面每多一位隊友多留的時間
+const MEMBER_STAY: f32 = 0.7;
+/// 團體場面裡，前後兩位隊友登場的間隔
+const MEMBER_GAP: f32 = 0.32;
+/// 同一位主導者的派工（交件）在這段時間內接連發生，就併成一幕
+const JOIN: f32 = 3.2;
 const RECENT_KEEP: usize = 3;
 
 pub enum Popup {
-    Done { who: Persona, text: String, failed: bool },
+    Done { who: Persona, text: String, failed: bool, took: Option<String> },
     Ask { who: Persona, question: Question },
-    Talk { from: Persona, to: Persona, kind: TalkKind, text: String },
+    /// `left` 有值時是同兩個人接著聊：她繼續站左邊，不重新進場
+    Talk { from: Persona, to: Persona, kind: TalkKind, text: String, left: Option<String> },
+    /// 一位主導者同時對好幾位隊友；`kind` 只會是派工或交件
+    Squad { lead: Persona, members: Vec<Member>, kind: TalkKind },
+}
+
+/// 正在演的提示。
+struct Playing {
+    what: Popup,
+    /// 還要停留多久；滑鼠停在上面時不倒數
+    left: f32,
+    /// 已經演了多久
+    since: f32,
 }
 
 impl Popup {
@@ -40,8 +70,9 @@ impl Popup {
         match self {
             Popup::Done { .. } => DONE_STAY,
             Popup::Ask { .. } => ASK_STAY,
-            Popup::Talk { .. } if crowded => 2.9,
+            Popup::Talk { .. } if crowded => 3.1,
             Popup::Talk { .. } => TALK_STAY,
+            Popup::Squad { members, .. } => TALK_STAY + MEMBER_STAY * members.len() as f32,
         }
     }
 
@@ -50,8 +81,42 @@ impl Popup {
         match self {
             Popup::Ask { .. } => 2,
             Popup::Done { .. } => 1,
-            Popup::Talk { .. } => 0,
+            Popup::Talk { .. } | Popup::Squad { .. } => 0,
         }
+    }
+
+    /// 派工或交件的場面屬於哪位主導者；其他提示回傳 `None`。
+    fn crew(&self) -> Option<(&str, bool)> {
+        match self {
+            Popup::Squad { lead, kind, .. } => Some((&lead.id, *kind == TalkKind::Spawn)),
+            Popup::Talk { from, to, kind, .. } => crew_of(from, to, *kind),
+            _ => None,
+        }
+    }
+
+    /// 多一位隊友加入；兩人對話會改成團體場面。`since` 是這一幕已經演了多久。
+    fn enlist(&mut self, mut member: Member, since: f32) {
+        if let Popup::Talk { from, to, kind, text, .. } = self {
+            let spawn = *kind == TalkKind::Spawn;
+            let (lead, who) = if spawn { (from.clone(), to.clone()) } else { (to.clone(), from.clone()) };
+            // 已經演過的那位直接在場。
+            let first = Member { who, text: std::mem::take(text), failed: *kind == TalkKind::Setback, at: if since > 0.0 { since - 1.4 } else { 0.0 } };
+            *self = Popup::Squad { lead, members: vec![first], kind: if spawn { TalkKind::Spawn } else { TalkKind::Report } };
+        }
+        let Popup::Squad { members, .. } = self else { return };
+        if members.iter().any(|m| m.who.id == member.who.id) {
+            return;
+        }
+        member.at = members.iter().map(|m| m.at + MEMBER_GAP).fold(since, f32::max);
+        members.push(member);
+    }
+}
+
+fn crew_of<'a>(from: &'a Persona, to: &'a Persona, kind: TalkKind) -> Option<(&'a str, bool)> {
+    match kind {
+        TalkKind::Spawn => Some((&from.id, true)),
+        TalkKind::Report | TalkKind::Setback => Some((&to.id, false)),
+        TalkKind::Message | TalkKind::Handoff => None,
     }
 }
 
@@ -65,7 +130,8 @@ pub enum View {
 /// 使用者在島上做的事，由外殼執行。
 #[derive(Debug, PartialEq)]
 pub enum Action {
-    Open(String),
+    /// 打開這個人的對話
+    Open(Persona),
     Chime(Tone),
 }
 
@@ -90,7 +156,19 @@ pub struct Island {
     pub hide_when_idle: bool,
     cast: HashMap<(String, View), Puppet>,
     queue: VecDeque<Popup>,
-    popup: Option<(Popup, f32)>,
+    popup: Option<Playing>,
+    stage: Stage,
+    log: VecDeque<Chat>,
+    spots: Vec<Spot>,
+    /// 滑鼠停在哪張卡上、從什麼時候開始
+    over: (Option<String>, f32),
+    squeeze: Spring,
+    /// 面板至少多寬：不能比展開前滑鼠碰得到的範圍窄，否則會一開一關閃個不停
+    floor: f32,
+    line: Line,
+    drops: Vec<Droplet>,
+    /// 目前撐開說話的水滴
+    talking: Option<String>,
     /// 已經彈過提示的提問
     asked: HashMap<String, Question>,
     view: View,
@@ -124,6 +202,15 @@ impl Default for Island {
             cast: HashMap::new(),
             queue: VecDeque::new(),
             popup: None,
+            stage: Stage::default(),
+            log: VecDeque::new(),
+            spots: Vec::new(),
+            over: (None, 0.0),
+            squeeze: Spring::new(1.0, 230.0, 0.9),
+            floor: 0.0,
+            line: Line::default(),
+            drops: Vec::new(),
+            talking: None,
             asked: HashMap::new(),
             view: View::Pill,
             previous: View::Pill,
@@ -167,7 +254,7 @@ impl Island {
         self.asked.retain(|id, q| still.get(id) == Some(q));
         let answered = |p: &Popup| matches!(p, Popup::Ask { who, question } if still.get(&who.id) != Some(question));
         self.queue.retain(|p| !answered(p));
-        if self.popup.as_ref().is_some_and(|(p, _)| answered(p)) {
+        if self.popup.as_ref().is_some_and(|p| answered(&p.what)) {
             self.popup = None;
         }
         for agent in &snapshot.agents {
@@ -178,6 +265,7 @@ impl Island {
             }
         }
         self.recent.retain(|r| !snapshot.agents.iter().any(|a| a.who.id == r.who.id));
+        self.stage.sync(&snapshot.agents, self.t);
         self.snapshot = snapshot;
     }
 
@@ -187,17 +275,48 @@ impl Island {
                 self.recent.retain(|r| r.who.id != who.id);
                 self.recent.push_front(Rested { who: who.clone(), at: self.t });
                 self.recent.truncate(RECENT_KEEP);
-                self.queue.push_back(Popup::Done { who, text, failed });
+                let since = self.stage.find(&who.id).map_or(0, |a| a.agent.since);
+                let took = (since > 0).then(|| elapsed(chrono::Utc::now().timestamp_millis() - since));
+                self.stage.bow(&who.id, failed);
+                self.queue.push_back(Popup::Done { who, text, failed, took });
             }
-            Event::Talk { from, to, kind, text } => {
-                // 一口氣來太多對話時，只演最近幾段，提示不能被擠到後面。
-                while self.queue.iter().filter(|p| p.rank() == 0).count() >= 3 {
-                    let oldest = self.queue.iter().position(|p| p.rank() == 0).expect("剛數過至少有三段");
-                    self.queue.remove(oldest);
+            Event::Talk { from, to, kind, text } => self.talk(from, to, kind, text),
+        }
+    }
+
+    fn talk(&mut self, from: Persona, to: Persona, kind: TalkKind, text: String) {
+        if let TalkKind::Report | TalkKind::Setback = kind {
+            self.stage.bow(&from.id, kind == TalkKind::Setback);
+        }
+        let live = self.chat_on_panel(&from.id, &to.id);
+        self.remember(&from, &to, kind, &text, live);
+        if live {
+            return;
+        }
+        // 同一位主導者一口氣派好幾個人（或好幾個人同時交件）：併成一幕團體場面。
+        if let Some(crew) = crew_of(&from, &to, kind) {
+            let member = || Member { who: if crew.1 { to.clone() } else { from.clone() }, text: text.clone(), failed: kind == TalkKind::Setback, at: 0.0 };
+            if let Some(p) = self.popup.as_mut().filter(|p| p.what.crew() == Some(crew) && p.since < JOIN) {
+                let alone = matches!(p.what, Popup::Talk { .. });
+                p.what.enlist(member(), p.since);
+                p.left = p.left.max(TALK_STAY);
+                if alone {
+                    self.previous = View::Popup;
+                    self.blend = 0.0;
                 }
-                self.queue.push_back(Popup::Talk { from, to, kind, text });
+                return;
+            }
+            if let Some(p) = self.queue.iter_mut().find(|p| p.crew() == Some(crew)) {
+                p.enlist(member(), 0.0);
+                return;
             }
         }
+        // 一口氣來太多對話時，只演最近幾段，提示不能被擠到後面。
+        while self.queue.iter().filter(|p| p.rank() == 0).count() >= 3 {
+            let oldest = self.queue.iter().position(|p| p.rank() == 0).expect("剛數過至少有三段");
+            self.queue.remove(oldest);
+        }
+        self.queue.push_back(Popup::Talk { from, to, kind, text, left: None });
     }
 
     // ---------- 每幀 ----------
@@ -207,7 +326,7 @@ impl Island {
         self.t = t;
         self.dt = dt;
         let rect = self.rect();
-        let inside = pointer.at.is_some_and(|p| rect.expand2(Vec2::new(4.0, 3.0)).contains(p));
+        let inside = pointer.at.is_some_and(|p| self.hull().expand2(Vec2::new(4.0, 3.0)).contains(p));
         self.cursor = pointer.at.filter(|_| inside);
         self.clicked = pointer.clicked && inside;
         self.step_popup(inside);
@@ -216,13 +335,17 @@ impl Island {
             self.scroll.target -= pointer.scroll;
         }
 
+        let speaking = self.speaking();
+        self.stage.step(t, dt, &speaking);
+        self.step_panel();
+        self.step_pill();
         let size = match self.view {
             View::Pill => self.pill_size(),
-            View::Panel => self.panel_size(),
+            View::Panel => self.panel_size(true),
             View::Popup => self.popup_size(),
         };
         (self.w.target, self.h.target) = (size.x, size.y);
-        let hidden = !self.snapshot.online && self.popup.is_none() || self.hide_when_idle && self.view == View::Pill && self.snapshot.agents.is_empty();
+        let hidden = !self.snapshot.online && self.popup.is_none() || self.hide_when_idle && self.view == View::Pill && self.stage.actors.is_empty();
         self.shown.target = if hidden { 0.0 } else { 1.0 };
         for s in [&mut self.w, &mut self.h, &mut self.shown, &mut self.scroll] {
             s.step(dt);
@@ -241,33 +364,49 @@ impl Island {
     fn step_popup(&mut self, inside: bool) {
         // 更重要的提示可以插隊到對話小劇場前面。
         let waiting = self.queue.iter().map(Popup::rank).max();
-        let now = self.popup.as_ref().map(|(p, _)| p.rank());
+        let now = self.popup.as_ref().map(|p| p.what.rank());
         let crowded = !self.queue.is_empty();
-        if let Some((popup, left)) = &mut self.popup {
+        // 剛演完的是哪兩個人、誰站左邊
+        let mut scene = None;
+        if let Some(p) = &mut self.popup {
+            p.since += self.dt;
             if !(inside && self.view == View::Popup) {
-                *left -= self.dt * if crowded { popup.stay(false) / popup.stay(true) } else { 1.0 };
+                p.left -= self.dt * if crowded { p.what.stay(false) / p.what.stay(true) } else { 1.0 };
             } else {
                 // 移開後至少再留一下，不會手一抖就消失。
-                *left = left.max(1.2);
+                p.left = p.left.max(1.2);
             }
-            if *left <= 0.0 || (popup.rank() == 0 && waiting > now) {
-                self.popup = None;
+            if p.left <= 0.0 || (p.what.rank() == 0 && waiting > now) {
+                if let Some(Playing { what: Popup::Talk { from, to, kind, left, .. }, .. }) = self.popup.take() {
+                    let answer = matches!(kind, TalkKind::Report | TalkKind::Setback) || from.parent.as_ref() == Some(&to.id);
+                    let first = left.unwrap_or(if answer { to.id.clone() } else { from.id.clone() });
+                    scene = Some(([from.id, to.id], first));
+                }
             }
         }
         // 正在看面板時不打斷，等滑鼠離開再演；需要回覆的例外。
         let reading = self.view == View::Panel;
         if self.popup.is_none() && waiting.is_some_and(|rank| !reading || rank == 2) {
             let next = (0..self.queue.len()).max_by_key(|&i| (self.queue[i].rank(), std::cmp::Reverse(i))).expect("佇列不是空的");
-            let popup = self.queue.remove(next).expect("索引剛算出來");
+            let mut popup = self.queue.remove(next).expect("索引剛算出來");
             match &popup {
                 Popup::Done { failed, .. } => self.actions.push(Action::Chime(if *failed { Tone::Fail } else { Tone::Done })),
                 Popup::Ask { .. } => self.actions.push(Action::Chime(Tone::Ask)),
-                Popup::Talk { .. } => {}
+                Popup::Talk { .. } | Popup::Squad { .. } => {}
             }
-            let stay = popup.stay(false);
-            self.cast.retain(|(_, view), _| *view != View::Popup);
-            self.popup = Some((popup, stay));
-            if self.view == View::Popup {
+            // 同兩個人接著聊：留在台上，只換台詞。
+            let mut going_on = false;
+            if let (Popup::Talk { from, to, kind: TalkKind::Message, left, .. }, Some((pair, first))) = (&mut popup, scene) {
+                if pair.contains(&from.id) && pair.contains(&to.id) {
+                    *left = Some(first);
+                    going_on = true;
+                }
+            }
+            if !going_on {
+                self.cast.retain(|(_, view), _| *view != View::Popup);
+            }
+            self.popup = Some(Playing { left: popup.stay(false), what: popup, since: 0.0 });
+            if self.view == View::Popup && !going_on {
                 // 接連兩則提示：同一形狀內換內容。
                 self.previous = View::Popup;
                 self.blend = 0.0;
@@ -301,6 +440,7 @@ impl Island {
             }
         }
         if next != self.view {
+            self.floor = if next == View::Panel { self.hull().width().max(self.rect().width()) } else { 0.0 };
             self.previous = self.view;
             self.view = next;
             self.blend = 0.0;
@@ -335,39 +475,70 @@ impl Island {
             || !self.shown.settled(1.0)
             || self.fluid.animating()
             || self.cursor.is_some()
+            || self.chatting()
+            || self.stage.moving(self.t)
+            || self.drops_moving()
+            || self.t - self.line.at < 0.6
     }
 
     pub fn idle(&self) -> bool {
-        self.snapshot.agents.is_empty()
+        self.stage.actors.is_empty()
     }
 
     pub fn concealed(&self) -> bool {
         self.shown.target == 0.0 && self.shown.settled(1.0)
     }
 
-    fn leading_color(&self) -> Color32 {
-        match &self.popup {
-            Some((Popup::Ask { .. }, _)) => theme::YELLOW,
-            Some((Popup::Done { failed: true, .. }, _)) => theme::RED,
-            Some((Popup::Done { who, .. }, _)) => figure_of(who).theme,
-            Some((Popup::Talk { from, .. }, _)) => figure_of(from).theme,
-            None if self.snapshot.agents.iter().any(|a| a.status == Status::Asking) => theme::YELLOW,
-            None => self.snapshot.agents.first().map_or(Color32::from_rgb(110, 116, 140), |a| figure_of(&a.who).theme),
+    fn leading_color(&mut self) -> Color32 {
+        let who = match self.popup.as_ref().map(|p| &p.what) {
+            Some(Popup::Ask { .. }) => return theme::YELLOW,
+            Some(Popup::Done { failed: true, .. }) => return theme::RED,
+            Some(Popup::Done { who, .. }) => who.clone(),
+            Some(Popup::Talk { from, .. }) => from.clone(),
+            Some(Popup::Squad { lead, .. }) => lead.clone(),
+            None if self.snapshot.agents.iter().any(|a| a.status == Status::Asking) => return theme::YELLOW,
+            None => match self.snapshot.agents.first() {
+                Some(a) => a.who.clone(),
+                None => return Color32::from_rgb(110, 116, 140),
+            },
+        };
+        self.stage.look(&who).accent
+    }
+
+    /// 島緣流光用的顏色：提示時只用當事人，平常是所有正在忙的人。
+    fn rim_colors(&mut self) -> Vec<Color32> {
+        if self.popup.is_some() {
+            let main = self.leading_color();
+            return vec![main, mix(main, Color32::WHITE, 0.35)];
         }
+        let busy: Vec<Persona> = self.stage.actors.iter().filter(|a| a.exit.is_none()).map(|a| a.agent.who.clone()).collect();
+        busy.iter().map(|w| self.stage.look(w).accent).collect()
     }
 
-    /// 取得某個場景裡的演員，推進動作後交給 `draw` 畫。
-    fn puppet(&mut self, who: &Persona, view: View, mood: Mood, face: Pos2, draw: impl FnOnce(&mut Puppet, &mut Library)) {
-        let figure = figure_of(who);
-        self.act(&who.id, figure, view, mood, face, draw);
+    /// 讓某個場景裡的演員推進動作，再交給 `draw` 畫。
+    fn act(&mut self, who: &Persona, view: View, mood: Mood, face: Pos2, draw: impl FnOnce(&mut Puppet, &mut Library)) {
+        let look = self.stage.look(who);
+        self.perform(&who.id, look, view, mood, face, draw);
     }
 
-    fn act(&mut self, id: &str, figure: &'static Figure, view: View, mood: Mood, face: Pos2, draw: impl FnOnce(&mut Puppet, &mut Library)) {
-        let puppet = self.cast.entry((id.to_owned(), view)).or_insert_with(|| Puppet::new(figure, seed(id)));
-        puppet.figure = figure;
-        let look = self.cursor.filter(|_| view != View::Pill).map(|c| c - face);
-        puppet.step(self.t, self.dt, mood, face.x, look);
+    /// 沒有人工作時留守的那位。
+    fn act_idle(&mut self, view: View, face: Pos2, draw: impl FnOnce(&mut Puppet, &mut Library)) {
+        let look = Look { figure: &roster::SLEEPY, variant: 0, accent: roster::SLEEPY.theme };
+        self.perform("idle", look, view, Mood::Sleep, face, draw);
+    }
+
+    fn perform(&mut self, id: &str, look: Look, view: View, mood: Mood, face: Pos2, draw: impl FnOnce(&mut Puppet, &mut Library)) {
+        let puppet = self.cast.entry((id.to_owned(), view)).or_insert_with(|| Puppet::new(look.figure, look.variant, look.accent, seed(id)));
+        (puppet.figure, puppet.variant, puppet.accent) = (look.figure, look.variant, look.accent);
+        let gaze = self.cursor.filter(|_| view != View::Pill).map(|c| c - face);
+        puppet.step(self.t, self.dt, mood, face.x, gaze);
         draw(puppet, &mut self.library);
+    }
+
+    fn open(&mut self, who: &Persona) {
+        self.actions.push(Action::Open(who.clone()));
+        self.clicked = false;
+        self.popup = None;
     }
 
     // ---------- 繪製 ----------
@@ -384,9 +555,10 @@ impl Island {
         let (flare, flare_h) = (6.0 + 8.0 * open, 8.0 + 6.0 * open);
         self.frame = Mask { rect: rect.shrink2(Vec2::new(0.6, 0.6)), radius };
         let painter = ui.painter();
+        self.paint_drop_bodies(painter, feather);
         shape::shadow(painter, rect, flare, flare_h, radius, 0.55 + 0.45 * open);
         // 深色底 + 代表色淡彩與游標光暈（岛仔的 Fluid）。
-        let alarm = matches!(self.popup, Some((Popup::Ask { .. }, _))) || self.snapshot.agents.iter().any(|a| a.status == Status::Asking);
+        let alarm = matches!(self.popup, Some(Playing { what: Popup::Ask { .. }, .. })) || self.snapshot.agents.iter().any(|a| a.status == Status::Asking);
         let pulse = if alarm { 0.5 + 0.5 * (self.t * 4.0).sin() } else { 0.0 };
         let glow = self.fluid.tint_color(0.0);
         let shade = |x: f32, y: f32| {
@@ -406,13 +578,17 @@ impl Island {
             self.paint_view(ui, self.previous, rect, clip, old, false);
         }
         self.paint_view(ui, self.view, rect, clip, new, true);
+        self.paint_drops(ui);
+        let colors = if alarm { vec![theme::YELLOW, mix(theme::YELLOW, Color32::WHITE, 0.4)] } else { self.rim_colors() };
+        let outline = shape::outline(rect, flare, flare_h, radius);
+        rim::draw(ui.painter(), &outline, &colors, self.t, (0.55 + 0.45 * open) * self.shown.pos.clamp(0.0, 1.0));
         self.cast_cleanup();
     }
 
     fn paint_view(&mut self, ui: &egui::Ui, view: View, rect: Rect, clip: Rect, opacity: f32, live: bool) {
         let size = match view {
             View::Pill => self.pill_size(),
-            View::Panel => self.panel_size(),
+            View::Panel => self.panel_size(false),
             View::Popup => self.popup_size(),
         };
         let origin = Pos2::new(rect.center().x - size.x / 2.0, rect.top());

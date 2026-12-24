@@ -1,6 +1,6 @@
 //! 角色頭旁的漫畫式小符號，用動作說明正在做什麼。
 use crate::chara::puppet::Mood;
-use crate::upstream::anim::{hash01, lerp, smoothstep};
+use crate::upstream::anim::{ease_out_cubic, hash01, lerp, smoothstep};
 use crate::upstream::paint::{alpha, Card, H};
 use crate::upstream::theme::{self, W};
 use eframe::egui::Color32;
@@ -166,7 +166,8 @@ pub fn parcel(c: &Card, x: f32, y: f32, kind: crate::model::TalkKind, tint: Colo
                 c.seg((x - 0.8, ly), (x + 5.0, ly), 1.5, tint);
             }
         }
-        Report => {
+        Report | Setback => {
+            let tint = if kind == Setback { Color32::from_rgb(150, 150, 160) } else { tint };
             c.fill(x - 9.0, y - 5.0, 18.0, 13.0, 2.0, tint);
             c.fill(x - 10.5, y - 8.0, 21.0, 5.0, 1.8, paper);
             c.fill(x - 1.8, y - 8.0, 3.6, 16.0, 0.0, theme::YELLOW);
@@ -176,6 +177,28 @@ pub fn parcel(c: &Card, x: f32, y: f32, kind: crate::model::TalkKind, tint: Colo
         Handoff => {
             c.seg((x - 9.0, y + 5.0), (x + 9.0, y - 5.0), 6.0, paper);
             c.seg((x - 3.0, y + 1.7), (x + 3.0, y - 1.7), 6.0, tint);
+        }
+    }
+}
+
+/// 收到東西的瞬間往外冒的愛心、星星或汗珠。`k` 0..1。
+pub fn burst(c: &Card, x: f32, y: f32, k: f32, kind: crate::model::TalkKind) {
+    use crate::model::TalkKind;
+    if !(0.0..1.0).contains(&k) {
+        return;
+    }
+    let out = ease_out_cubic(k);
+    let fade = 1.0 - smoothstep(0.45, 1.0, k);
+    c.ring_centered(x, y, 16.0 + 44.0 * out, 2.4 * (1.0 - k) + 0.1, alpha(Color32::WHITE, 0.6 * (1.0 - k)));
+    for i in 0..9 {
+        let a = i as f32 / 9.0 * TAU + 0.4;
+        let far = 0.75 + 0.5 * hash01(i as u64 + 3);
+        let (px, py) = (x + a.cos() * (22.0 + 38.0 * out) * far, y + a.sin() * (18.0 + 30.0 * out) * far + 14.0 * k * k);
+        let size = 0.7 + 0.6 * hash01(i as u64 + 40);
+        match kind {
+            TalkKind::Message => heart(c, px, py, 5.0 * size, alpha(Color32::from_rgb(255, 120, 146), fade)),
+            TalkKind::Setback => drop(c, px, py, 5.0 * size, alpha(Color32::from_rgb(140, 200, 255), fade)),
+            _ => star(c, px, py, 7.5 * size, alpha(Color32::from_rgb(255, 222, 120), fade)),
         }
     }
 }

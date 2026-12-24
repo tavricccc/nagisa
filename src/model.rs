@@ -25,6 +25,24 @@ pub struct Persona {
     pub model: String,
     pub driver: String,
     pub parent: Option<String>,
+    /// 在別台電腦上工作；`None` 是這台
+    pub home: Option<Home>,
+}
+
+/// 另一台執行 T3 Code 的電腦。
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Home {
+    /// T3 的環境代號
+    pub id: String,
+    pub name: String,
+}
+
+/// 做過的一個步驟；連續重複的合併計次。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub mood: Mood,
+    pub text: String,
+    pub times: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +57,10 @@ pub struct Agent {
     pub since: i64,
     /// 待辦清單進度（完成, 全部）
     pub plan: Option<(u32, u32)>,
+    /// 待辦清單裡正在進行的那一項
+    pub todo: Option<String>,
+    /// 最近的步驟，新的在前
+    pub steps: Vec<Step>,
     pub question: Option<Question>,
 }
 
@@ -50,6 +72,8 @@ pub enum TalkKind {
     Message,
     /// 隊友交回成果
     Report,
+    /// 隊友回報沒做成
+    Setback,
     /// 換另一個模型接手
     Handoff,
 }

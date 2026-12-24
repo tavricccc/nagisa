@@ -23,13 +23,16 @@ fn shoot(scene: &demo::Scene) {
     theme::load_fonts(&ctx);
     let mut island = Island::default();
     island.library.blocking = true;
-    (scene.setup)(&mut island);
+    let mut cues = scene.cues.iter().peekable();
     let mut raster = Raster::new((CANVAS.x * PPP) as usize, (CANVAS.y * PPP) as usize);
     let at = scene.hover.map(|(x, y)| Pos2::new(CANVAS.x / 2.0 + x, y));
     let last = *scene.at.last().expect("至少一個時間點");
     let mut shots = scene.at.iter().peekable();
-    for frame in 0..=(last * 60.0) as usize {
+    for frame in 0..=(last * 60.0).ceil() as usize {
         let t = frame as f32 / 60.0;
+        while let Some((_, cue)) = cues.next_if(|(at, _)| t >= *at) {
+            cue(&mut island);
+        }
         // 先碰到膠囊讓它展開，再移到指定位置。
         let at = at.map(|p| if t < 0.4 { Pos2::new(CANVAS.x / 2.0, 8.0) } else { p });
         island.step(t, 1.0 / 60.0, Pointer { at, ..Default::default() });

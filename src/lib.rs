@@ -1,4 +1,5 @@
 //! T3 Code 動態島。
+pub mod ambience;
 pub mod app;
 pub mod chara;
 pub mod demo;
@@ -7,6 +8,7 @@ pub mod feed;
 pub mod island;
 pub mod mask;
 pub mod model;
+pub mod rim;
 pub mod settings;
 pub mod shell;
 pub mod tray;

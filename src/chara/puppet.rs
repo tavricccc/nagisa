@@ -2,6 +2,7 @@
 //!
 //! 畫面內容完全來自原圖，只移動網格頂點；姿勢目標隨時可換，實際數值由彈簧追上。
 
+use super::charm;
 use super::roster::{Eye, Figure};
 use crate::mask::Mask;
 use crate::upstream::anim::{hash01, lerp, smoothstep, Spring};
@@ -186,6 +187,9 @@ pub struct Stand {
 /// 一位登場的角色。
 pub struct Puppet {
     pub figure: &'static Figure,
+    /// 同一張立繪的第幾位分身
+    pub variant: u8,
+    pub accent: Color32,
     seed: u64,
     mood: Mood,
     mood_at: f32,
@@ -201,9 +205,11 @@ pub struct Puppet {
 }
 
 impl Puppet {
-    pub fn new(figure: &'static Figure, seed: u64) -> Self {
+    pub fn new(figure: &'static Figure, variant: u8, accent: Color32, seed: u64) -> Self {
         Self {
             figure,
+            variant,
+            accent,
             seed,
             mood: Mood::Listen,
             mood_at: 0.0,
@@ -234,7 +240,9 @@ impl Puppet {
             self.hop.vel += 120.0;
         }
         let p = pose(mood, if mood == Mood::Done { t - self.mood_at } else { self.t });
-        self.tilt.target = p.tilt + look.map_or(0.0, |v| (v.x / 160.0).clamp(-1.0, 1.0) * 0.07);
+        // 面向另一邊的分身，畫面上的左右與原圖相反。
+        let side = self.side();
+        self.tilt.target = p.tilt + look.map_or(0.0, |v| (v.x * side / 160.0).clamp(-1.0, 1.0) * 0.07);
         self.lean.target = p.lean;
         self.hop.target = p.hop;
         self.lid.target = match p.lids {
@@ -244,12 +252,32 @@ impl Puppet {
         };
         let curve = if p.lids == Lids::Smile { -1.0 } else { 0.45 };
         self.curve += (curve - self.curve) * (1.0 - (-12.0 * dt).exp());
-        let vx = self.last_x.map_or(0.0, |last| (x - last) / dt.max(1e-3));
+        let vx = self.last_x.map_or(0.0, |last| (x - last) * side / dt.max(1e-3));
         self.last_x = Some(x);
         self.drift.target = (-vx * 0.0011).clamp(-0.8, 0.8) - self.tilt.pos * 0.8;
         for spring in [&mut self.tilt, &mut self.lean, &mut self.hop, &mut self.drift, &mut self.lid] {
             spring.step(dt);
         }
+    }
+
+    /// 原圖往右，在畫面上是往右（1）還是往左（-1）。
+    fn side(&self) -> f32 {
+        if charm::mirrored(self.variant) { -1.0 } else { 1.0 }
+    }
+
+    /// 髮飾別在瀏海側邊：由兩眼的位置推出頭的大小與歪斜。回傳（位置, 大小, 角度），以原圖為準。
+    fn clip(&self) -> (Pos2, f32, f32) {
+        let f = self.figure;
+        let (Some(a), Some(b)) = (f.eyes.first(), f.eyes.last()) else { return (f.face, 0.0, 0.0) };
+        let (a, b) = (Pos2::new(a.x, a.y), Pos2::new(b.x, b.y));
+        let across = b - a;
+        if across.length() < 1.0 {
+            return (f.face, 0.0, 0.0);
+        }
+        let up = Vec2::new(across.y, -across.x);
+        // 一律落在畫面左側，右上角要留給說明動作的小泡泡。
+        let along = if charm::mirrored(self.variant) { 1.32 } else { -0.32 };
+        (a + across * along + up * 0.92, across.length() * 0.30, across.angle())
     }
 
     fn blink(&self) -> f32 {
@@ -274,7 +302,7 @@ impl Puppet {
         for &y in &ys {
             for &x in &xs {
                 let v = self.warp(Pos2::new(x, y), sheet.width) - self.figure.face;
-                let pos = face + v * scale;
+                let pos = face + Vec2::new(v.x * self.side(), v.y) * scale;
                 let color = fade.map_or(tint, |(a, b)| tint.gamma_multiply(1.0 - smoothstep(a, b, pos.x)));
                 mesh.vertices.push(egui::epaint::Vertex { pos, uv: Pos2::new(x / sheet.width, y / IMAGE_H), color });
             }
@@ -288,6 +316,12 @@ impl Puppet {
             }
         }
         painter.add(egui::Shape::mesh(mask.apply(&mesh)));
+        let (at, size, angle) = self.clip();
+        if self.variant > 0 && size > 0.0 {
+            let v = self.warp(at, sheet.width) - self.figure.face;
+            let at = face + Vec2::new(v.x * self.side(), v.y) * scale;
+            charm::draw(painter, at, size * scale, (angle + self.tilt.pos) * self.side(), self.variant, self.accent);
+        }
     }
 
     /// 圓形頭像，裁成半徑 `radius` 的圓。
@@ -303,7 +337,7 @@ impl Puppet {
         for (r, color) in [(0.0, tint), (radius - feather, tint), (radius, Color32::TRANSPARENT)] {
             for i in 0..=n {
                 let d = Vec2::angled(i as f32 / n as f32 * TAU) * r;
-                let at = self.figure.face + Vec2::new(0.0, -8.0) + bob + turn * d / radius * REACH;
+                let at = self.figure.face + Vec2::new(0.0, -8.0) + bob + turn * Vec2::new(d.x * self.side(), d.y) / radius * REACH;
                 mesh.vertices.push(egui::epaint::Vertex { pos: center + d, uv: Pos2::new(at.x / sheet.width, at.y / IMAGE_H), color });
             }
         }
@@ -315,6 +349,11 @@ impl Puppet {
             }
         }
         painter.add(egui::Shape::mesh(mesh));
+        if self.variant > 0 {
+            // 頭像太小看不清髮飾，改別在圓框邊上。
+            let at = center + Vec2::new(-0.68, -0.70) * radius;
+            charm::draw(painter, at, radius * 0.32, -0.25, self.variant, self.accent);
+        }
     }
 
     /// 原圖座標 → 變形後的原圖座標。

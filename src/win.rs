@@ -1,4 +1,5 @@
 //! Windows 視窗細節：置頂、不搶焦點、滑鼠穿透、全螢幕偵測、開機啟動、提示音。
+use crate::model::Persona;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use windows_sys::Win32::Foundation::*;
@@ -39,9 +40,14 @@ pub fn alert(text: &str) {
 }
 
 /// 在 T3 Code 打開指定對話。
-pub fn open_thread(thread: &str) {
-    let Some(env) = crate::feed::environment_id() else { return };
-    let url = thread_link(&env, thread);
+pub fn open_thread(who: &Persona) {
+    let Some(env) = who.home.as_ref().map(|h| h.id.clone()).or_else(crate::feed::environment_id) else { return };
+    // 交棒前的角色 id 帶有「#模型」尾碼。
+    let thread = who.id.split('#').next().unwrap_or(&who.id);
+    open_url(&thread_link(&env, thread));
+}
+
+pub fn open_url(url: &str) {
     unsafe {
         ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide(url).as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
     }

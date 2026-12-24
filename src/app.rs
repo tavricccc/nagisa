@@ -122,7 +122,7 @@ impl App {
 
     fn act(&self, action: Action) {
         match action {
-            Action::Open(id) if self.demo.is_none() => win::open_thread(&id),
+            Action::Open(who) if self.demo.is_none() => win::open_thread(&who),
             Action::Chime(tone) if self.settings.sound => win::play(match tone {
                 Tone::Done => Chime::Done,
                 Tone::Ask => Chime::Ask,
@@ -169,7 +169,7 @@ impl eframe::App for App {
         let actions = island.step(self.clock, dt.min(0.1), pointer);
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| island.paint(ui));
 
-        let r = island.rect();
+        let r = island.hull();
         let px = |v: f32| (v * ppp).round() as i32;
         let hit = if island.concealed() { (0, 0, 0, 0) } else { (px(r.left()), px(r.top()), px(r.right()), px(r.bottom())) };
         self.shell.set_layout(Layout { size: physical(CANVAS, ctx), island: hit });

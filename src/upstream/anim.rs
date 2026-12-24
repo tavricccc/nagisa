@@ -78,6 +78,12 @@ pub fn ease_out_cubic(t: f32) -> f32 {
     1.0 - u * u * u
 }
 
+/// 衝過頭一點再回來，給「蹦出來」的東西用。
+pub fn ease_out_back(t: f32) -> f32 {
+    let u = clamp01(t) - 1.0;
+    1.0 + 2.4 * u * u * u + 1.4 * u * u
+}
+
 pub fn ease_in_out(t: f32) -> f32 {
     let t = clamp01(t);
     if t < 0.5 {

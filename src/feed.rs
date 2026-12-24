@@ -83,6 +83,9 @@ fn server_alive() -> bool {
 const ACTIVE: &str = "('queued','preparing','starting','running','waiting')";
 const T: &str = "orchestration_v2_projection_";
 
+/// 待辦清單：（完成, 全部）與正在進行的那一項。
+type Todo = ((u32, u32), Option<String>);
+
 pub struct Feed {
     db: Connection,
     version: Option<i64>,
@@ -180,9 +183,9 @@ impl Feed {
             let Some((mut who, project)) = self.persona(&thread)? else { continue };
             who.driver = driver;
             who.model = model.unwrap_or(who.model);
-            let (mood, doing) = self.activity(&run)?.unwrap_or((Mood::Think, "思考中".into()));
-            let agent =
-                Agent { who, project, status: Status::Working, mood, doing, since: millis(&at), plan: self.plan(&run)?, question: None };
+            let Activity { mood, doing, steps } = self.activity("run_id", &run)?;
+            let (plan, todo) = self.plan(&run)?.unzip();
+            let agent = Agent { who, project, status: Status::Working, mood, doing, since: millis(&at), plan, todo: todo.flatten(), steps, question: None };
             // 同一對話有多個回合時，以最新的為準。
             out.retain(|e| e.agent.who.id != thread);
             out.push(Entry { agent, run });
@@ -225,10 +228,10 @@ impl Feed {
             }
             let Some((lead, project)) = self.persona(&parent)? else { continue };
             let title = title.filter(|t| !t.trim().is_empty()).or(prompt).unwrap_or_else(|| "協助處理".into());
-            let (mood, doing) = self.thread_activity(&id)?.unwrap_or((Mood::Think, "思考中".into()));
-            let who = Persona { id, title: tidy(&title, 60), model: model.unwrap_or(lead.model), driver, parent: Some(parent) };
+            let Activity { mood, doing, steps } = self.activity("thread_id", &id)?;
+            let who = Persona { id, title: tidy(&title, 60), model: model.unwrap_or(lead.model), driver, parent: Some(parent), home: None };
             let since = at.as_deref().map_or(0, millis);
-            out.push(Entry { agent: Agent { who, project, status: Status::Working, mood, doing, since, plan: None, question: None }, run: String::new() });
+            out.push(Entry { agent: Agent { who, project, status: Status::Working, mood, doing, since, plan: None, todo: None, steps, question: None }, run: String::new() });
         }
         Ok(())
     }
@@ -245,8 +248,12 @@ impl Feed {
                 "SELECT EXISTS(SELECT 1 FROM {T}subagents WHERE thread_id=?1 AND status IN ('pending','starting','running','waiting'))"
             ))?.query_row([&lead], |r| r.get(0))?;
             let Some((who, project)) = self.persona(&lead)?.filter(|_| pending) else { continue };
-            let agent =
-                Agent { who, project, status: Status::Waiting, mood: Mood::Wait, doing: "等隊友回報".into(), since, plan: None, question: None };
+            let Activity { steps, .. } = match self.last_run(&lead)? {
+                Some(run) => self.activity("run_id", &run)?,
+                None => Activity::default(),
+            };
+            let doing = "等隊友回報".into();
+            let agent = Agent { who, project, status: Status::Waiting, mood: Mood::Wait, doing, since, plan: None, todo: None, steps, question: None };
             out.push(Entry { agent, run: String::new() });
         }
         Ok(())
@@ -283,6 +290,8 @@ impl Feed {
                         doing: String::new(),
                         since: millis(&at),
                         plan: None,
+                        todo: None,
+                        steps: Vec::new(),
                         question: None,
                     };
                     out.push(Entry { agent, run: String::new() });
@@ -328,35 +337,24 @@ impl Feed {
                     model: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
                     driver: r.get(3)?,
                     parent: parent.filter(|_| relation.as_deref() == Some("subagent")),
+                    home: None,
                 };
                 Ok((who, r.get::<_, Option<String>>(6)?.unwrap_or_default()))
             })
             .optional()
     }
 
-    fn activity(&self, run: &str) -> rusqlite::Result<Option<(Mood, String)>> {
-        self.latest_item("run_id", run)
-    }
-
-    fn thread_activity(&self, thread: &str) -> rusqlite::Result<Option<(Mood, String)>> {
-        self.latest_item("thread_id", thread)
-    }
-
-    fn latest_item(&self, column: &str, id: &str) -> rusqlite::Result<Option<(Mood, String)>> {
+    /// 目前動作與最近的步驟。`column` 是 `run_id` 或 `thread_id`。
+    fn activity(&self, column: &str, id: &str) -> rusqlite::Result<Activity> {
         let mut stmt = self.db.prepare_cached(&format!(
             "SELECT type, status, json_extract(payload_json,'$.toolName'), substr(json_extract(payload_json,'$.input'),1,600), json_extract(payload_json,'$.fileName')
-             FROM {T}turn_items WHERE {column}=?1 ORDER BY ordinal DESC LIMIT 12"
+             FROM {T}turn_items WHERE {column}=?1 ORDER BY ordinal DESC LIMIT 30"
         ))?;
         let items: Vec<Item> = stmt.query_map([id], Item::read)?.collect::<rusqlite::Result<_>>()?;
-        // 正在跑的步驟優先；都結束了就是在想下一步。
-        let running = items.iter().find(|i| matches!(i.status.as_str(), "running" | "pending" | "waiting") && i.describe().is_some());
-        Ok(running.and_then(Item::describe).or_else(|| {
-            let last = items.iter().find(|i| i.describe().is_some())?;
-            (last.kind == "assistant_message").then(|| last.describe()).flatten().or(Some((Mood::Think, "思考中".into())))
-        }))
+        Ok(Activity::of(&items))
     }
 
-    fn plan(&self, run: &str) -> rusqlite::Result<Option<(u32, u32)>> {
+    fn plan(&self, run: &str) -> rusqlite::Result<Option<Todo>> {
         let steps: Option<Option<String>> = self
             .db
             .prepare_cached(&format!("SELECT json_extract(payload_json,'$.steps') FROM {T}plans WHERE run_id=?1 AND kind='todo_list' ORDER BY rowid DESC LIMIT 1"))?
@@ -364,7 +362,9 @@ impl Feed {
             .optional()?;
         let Some(Value::Array(steps)) = steps.flatten().and_then(|s| serde_json::from_str(&s).ok()) else { return Ok(None) };
         let done = steps.iter().filter(|s| s["status"] == "completed").count() as u32;
-        Ok((!steps.is_empty()).then_some((done, steps.len() as u32)))
+        let current = steps.iter().find(|s| s["status"] == "running").or_else(|| steps.iter().find(|s| s["status"] == "pending"));
+        let current = current.and_then(|s| s["text"].as_str()).map(|t| tidy(t, 60));
+        Ok((!steps.is_empty()).then_some(((done, steps.len() as u32), current)))
     }
 
     // ---------- 前後差異 → 事件 ----------
@@ -425,7 +425,7 @@ impl Feed {
         }
         let text = self.last_words(&who.id, run, failed)?;
         match self.lead(&who)? {
-            Some(lead) => events.push(Event::Talk { from: who, to: lead, kind: TalkKind::Report, text: if failed { format!("沒有成功：{text}") } else { text } }),
+            Some(lead) => events.push(Event::Talk { from: who, to: lead, kind: if failed { TalkKind::Setback } else { TalkKind::Report }, text }),
             None => events.push(Event::Finished { who, text, failed }),
         }
         Ok(())
@@ -536,6 +536,45 @@ impl Feed {
             events.push(Event::Talk { from, to, kind: TalkKind::Handoff, text });
         }
         Ok(())
+    }
+}
+
+struct Activity {
+    mood: Mood,
+    doing: String,
+    steps: Vec<Step>,
+}
+
+impl Default for Activity {
+    fn default() -> Self {
+        Self { mood: Mood::Think, doing: "思考中".into(), steps: Vec::new() }
+    }
+}
+
+impl Activity {
+    /// 最多記住幾種步驟。
+    const STEPS: usize = 5;
+
+    /// `items` 新的在前。
+    fn of(items: &[Item]) -> Self {
+        let mut out = Self::default();
+        // 正在跑的步驟優先；都結束了就是在想下一步。
+        let running = items.iter().filter(|i| matches!(i.status.as_str(), "running" | "pending" | "waiting")).find_map(Item::describe);
+        let speaking = || items.iter().find(|i| i.describe().is_some()).filter(|i| i.kind == "assistant_message").and_then(Item::describe);
+        if let Some((mood, doing)) = running.or_else(speaking) {
+            (out.mood, out.doing) = (mood, doing);
+        }
+        // 思考與說話夾在每一步之間，列出來只會洗版。
+        for (mood, text) in items.iter().filter_map(Item::describe).filter(|(mood, _)| !matches!(mood, Mood::Think | Mood::Talk)) {
+            if let Some(last) = out.steps.last_mut().filter(|s| s.text == text) {
+                last.times += 1;
+            } else if out.steps.len() < Self::STEPS {
+                out.steps.push(Step { mood, text, times: 1 });
+            } else {
+                break;
+            }
+        }
+        out
     }
 }
 
