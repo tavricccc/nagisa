@@ -236,7 +236,10 @@ impl eframe::App for App {
                 show.direct(self.clock);
                 &mut show.island
             }
-            None => &mut self.island,
+            None => {
+                self.island.covered = self.shell.covered();
+                &mut self.island
+            }
         };
         let actions = island.step(self.clock, dt.min(0.1), pointer);
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| island.paint(ui));
@@ -248,7 +251,9 @@ impl eframe::App for App {
         let pace = island.pace();
         self.shell.set_busy(pace == Pace::Full);
         // 剛啟動時視窗還沒真的露面，等它穩定再關。
-        if pace == Pace::Gone && self.demo.is_none() && self.began.elapsed() > SETTLE_IN {
+        let gone = pace == Pace::Gone && self.demo.is_none() && self.began.elapsed() > SETTLE_IN;
+        self.shell.set_visible(!gone);
+        if gone {
             self.shell.rest(calls);
         } else {
             let wait = interval(pace, self.shell.hz(), self.shell.drowsy());

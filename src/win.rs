@@ -118,6 +118,32 @@ pub fn drowsy() -> bool {
     }
 }
 
+/// 主螢幕正被全螢幕程式（遊戲、影片）占滿。
+/// 除了使用中的視窗，也看螢幕正中央那個：影片在主螢幕、人在另一個螢幕做事時也算。
+pub fn fullscreen() -> bool {
+    unsafe {
+        let area = monitor_rect(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY));
+        let center = POINT { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 };
+        [GetForegroundWindow(), GetAncestor(WindowFromPoint(center), GA_ROOT)].into_iter().any(|w| fills(w, &area))
+    }
+}
+
+unsafe fn fills(window: HWND, area: &RECT) -> bool {
+    if window.is_null() || window == GetShellWindow() || IsWindowVisible(window) == 0 {
+        return false;
+    }
+    let mut name = [0u16; 64];
+    let n = GetClassNameW(window, name.as_mut_ptr(), 64).max(0) as usize;
+    // 桌面、工作列與 Alt+Tab 也占滿螢幕，但不是全螢幕程式。
+    if matches!(String::from_utf16_lossy(&name[..n]).as_str(), "WorkerW" | "Progman" | "Shell_TrayWnd" | "XamlExplorerHostIslandWindow") {
+        return false;
+    }
+    let mut r: RECT = std::mem::zeroed();
+    GetWindowRect(window, &mut r);
+    let framed = GetWindowLongPtrW(window, GWL_STYLE) & WS_CAPTION as isize == WS_CAPTION as isize;
+    !framed && r.left <= area.left && r.top <= area.top && r.right >= area.right && r.bottom >= area.bottom
+}
+
 /// 主螢幕每秒更新幾次；問不到時當作 60。
 pub fn refresh_rate() -> u32 {
     unsafe {

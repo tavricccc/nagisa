@@ -61,6 +61,14 @@ impl Island {
     }
 
     pub(super) fn step_pill(&mut self) {
+        if self.veiled() {
+            // 正在收起來：維持原樣退場，不要邊收邊變。
+            return;
+        }
+        if self.covered && self.concealed() {
+            // 從收起來的狀態露面，不相干的人不必先出現再讓開。
+            self.stage.actors.iter_mut().for_each(|a| a.seat.snap(0.0));
+        }
         let mut width = self.arrange();
         let (text, color) = self.status();
         self.line.color = color;
@@ -90,8 +98,14 @@ impl Island {
 
     /// 決定每顆頭像的位置，回傳內容的右緣。
     fn arrange(&mut self) -> f32 {
-        self.act = self.act_on_pill();
-        let here: Vec<usize> = (0..self.stage.actors.len()).filter(|&i| self.stage.actors[i].presence.target > 0.0).collect();
+        self.act = if self.covered { None } else { self.act_on_pill() };
+        let mut here: Vec<usize> = (0..self.stage.actors.len()).filter(|&i| self.stage.actors[i].presence.target > 0.0).collect();
+        if self.covered {
+            here.retain(|&i| self.urgent(&self.stage.actors[i]));
+            for a in &mut self.stage.actors {
+                a.seat.target = 0.0;
+            }
+        }
         self.more = 0;
         if let Some(act) = &self.act {
             let find = |ids: &[String]| ids.iter().filter_map(|id| here.iter().copied().find(|&i| self.stage.actors[i].agent.who.id == *id)).collect::<Vec<_>>();
@@ -132,7 +146,7 @@ impl Island {
             ("", skin.body)
         } else if actors.iter().any(Actor::asking) {
             ("想問你", skin.yellow)
-        } else if actors.iter().any(|a| a.exit.is_none()) {
+        } else if !self.covered && actors.iter().any(|a| a.exit.is_none()) {
             (BUSY, skin.body)
         } else if actors.iter().any(Actor::failed) {
             ended(true)

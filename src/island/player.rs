@@ -63,6 +63,7 @@ pub(super) struct Player {
     /// 播放器關掉之後仍留著，讓它好好淡出
     track: Option<Track>,
     here: bool,
+    muted: bool,
     art: Art,
     old_art: Art,
     art_at: f32,
@@ -89,6 +90,7 @@ impl Default for Player {
         Self {
             track: None,
             here: false,
+            muted: false,
             art: Art::default(),
             old_art: Art::default(),
             art_at: f32::NEG_INFINITY,
@@ -115,9 +117,9 @@ impl Player {
         self.here
     }
 
-    /// 該不該出現在膠囊上。
+    /// 該不該出現在膠囊上；全螢幕時一律不出現。
     pub fn showing(&self, t: f32) -> bool {
-        self.here && t - self.heard < LINGER
+        self.here && !self.muted && t - self.heard < LINGER
     }
 
     pub fn held(&self) -> bool {
@@ -171,6 +173,7 @@ impl Island {
     pub(super) fn step_player(&mut self) {
         let playing = self.player.playing();
         let p = &mut self.player;
+        p.muted = self.covered;
         if playing {
             p.heard = self.t;
         }

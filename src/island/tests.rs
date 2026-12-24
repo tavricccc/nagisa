@@ -425,3 +425,47 @@ fn everything_fits_the_window_with_music_below() {
     run(&mut i, &mut t, 2.0, TOP);
     assert!((i.rect().height() - 228.0).abs() < 1.0, "音樂關掉後收回那一列");
 }
+
+#[test]
+fn fullscreen_hides_everything_but_what_needs_you() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    let seated = |i: &Island| i.stage.actors.iter().filter(|a| a.seat.pos > 0.5).map(|a| a.agent.who.id.clone()).collect::<Vec<_>>();
+    i.set_track(song("歌", true));
+    i.set_snapshot(state(vec![agent("a", None), agent("b", None), helper("b1", "b"), agent("c", None)]));
+    run(&mut i, &mut t, 1.0, None);
+    assert!(!i.concealed());
+    i.covered = true;
+    run(&mut i, &mut t, 2.0, None);
+    assert_eq!((i.concealed(), i.pace()), (true, Pace::Gone));
+    // 換歌、傳話、隊友交件都不打擾
+    i.set_track(song("下一首", true));
+    i.push_event(talk());
+    i.push_event(hand("b1", "b", TalkKind::Report));
+    i.set_snapshot(state(vec![agent("a", None), agent("b", None), agent("c", None)]));
+    for _ in 0..300 {
+        run(&mut i, &mut t, 1.0 / 60.0, None);
+        assert!(i.concealed());
+    }
+    // 有人要問你：只出現她，直到回答
+    i.set_snapshot(state(vec![agent("a", Some("要哪個？")), agent("b", None), agent("c", None)]));
+    run(&mut i, &mut t, 30.0, None);
+    assert_eq!((i.concealed(), i.status().0, seated(&i)), (false, "想問你", vec!["a".to_owned()]));
+    i.set_snapshot(state(vec![agent("a", None), agent("b", None), agent("c", None)]));
+    run(&mut i, &mut t, 2.0, None);
+    assert!(i.concealed());
+    // 做完、失敗各露面幾秒
+    for (id, failed, word) in [("b", false, "完成了"), ("c", true, "沒有做成")] {
+        let left = i.snapshot.agents.iter().filter(|a| a.who.id != id).cloned().collect();
+        i.set_snapshot(state(left));
+        i.push_event(done(id, failed));
+        run(&mut i, &mut t, 1.5, None);
+        assert_eq!((i.concealed(), i.status().0, seated(&i)), (false, word, vec![id.to_owned()]));
+        run(&mut i, &mut t, 8.0, None);
+        assert!(i.concealed());
+    }
+    // 離開全螢幕：大家回來，失敗的人仍等著被看到
+    i.covered = false;
+    run(&mut i, &mut t, 2.0, None);
+    assert!(!i.concealed() && i.player.showing(t));
+    assert_eq!(seated(&i), ["a", "c"]);
+}

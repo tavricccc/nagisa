@@ -43,6 +43,8 @@ const LEAVE_DELAY: f32 = 0.22;
 const STIR: f32 = 0.7;
 /// 有人做完之後，膠囊再留幾秒才收起來
 const IDLE_STAY: f32 = 5.0;
+/// 全螢幕時，做完或失敗的人露面幾秒
+const URGENT_STAY: f32 = 6.0;
 const RECENT_KEEP: usize = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -105,6 +107,8 @@ pub struct Island {
     pub library: Library,
     /// 沒有人工作時整座島收起來
     pub hide_when_idle: bool,
+    /// 螢幕上有全螢幕程式：整座島收起來，只有要緊的事才露面
+    pub covered: bool,
     /// 上次還有事情可看的時間
     busy_at: f32,
     theme: Theme,
@@ -167,6 +171,7 @@ impl Default for Island {
             recent: VecDeque::new(),
             library: Library::default(),
             hide_when_idle: false,
+            covered: false,
             busy_at: 0.0,
             theme: Theme::default(),
             mine: None,
@@ -309,7 +314,7 @@ impl Island {
         }
         // 有剛做完的成果才值得多留幾秒，否則直接收起來。
         let stay = if self.recent.is_empty() { 0.0 } else { IDLE_STAY };
-        let hidden = !self.snapshot.online && self.studio.is_none() && !music || self.hide_when_idle && t - self.busy_at > stay;
+        let hidden = !self.snapshot.online && self.studio.is_none() && !music || self.hide_when_idle && t - self.busy_at > stay || self.veiled();
         self.shown.target = if hidden { 0.0 } else { 1.0 };
         for s in [&mut self.w, &mut self.h, &mut self.shown, &mut self.scroll] {
             s.step(dt);
@@ -416,6 +421,17 @@ impl Island {
             None if self.player.showing(self.t) => self.player.tint(),
             None => Color32::from_rgb(110, 116, 140),
         }
+    }
+
+    /// 全螢幕時也值得露面的人：在等你回答，或自己的工作剛做完、剛失敗。
+    fn urgent(&self, a: &Actor) -> bool {
+        let ended = a.exit.is_some_and(|e| e.failed.is_some() && self.t - e.at < URGENT_STAY);
+        a.asking() || ended && a.agent.who.parent.is_none()
+    }
+
+    /// 正為了全螢幕讓開。滑鼠已經把面板打開時不收。
+    fn veiled(&self) -> bool {
+        self.covered && self.view == View::Pill && self.studio.is_none() && !self.stage.actors.iter().any(|a| self.urgent(a))
     }
 
     fn asking(&self) -> bool {

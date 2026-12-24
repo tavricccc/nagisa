@@ -1,4 +1,4 @@
-//! 視窗看守執行緒：滑鼠穿透、置頂，以及沒事時把視窗整個收掉。
+//! 視窗看守執行緒：滑鼠穿透、置頂、留意全螢幕，以及沒事時把視窗整個收掉。
 //!
 //! 視窗平常整片可穿透，收不到滑鼠事件，所以由這裡輪詢游標並叫醒介面。
 use crate::win::{self, Window};
@@ -59,6 +59,10 @@ pub struct Shell {
     /// 介面已經在連續更新，不必再叫它
     busy: AtomicBool,
     drowsy: AtomicBool,
+    /// 主螢幕上有全螢幕程式
+    covered: AtomicBool,
+    /// 島上有東西可看；沒有時視窗不露面，免得干擾全螢幕遊戲
+    visible: AtomicBool,
     hz: AtomicU32,
     rest: Mutex<Rest>,
     bell: Condvar,
@@ -74,6 +78,8 @@ impl Shell {
             layout: Mutex::new(layout),
             busy: AtomicBool::new(false),
             drowsy: AtomicBool::new(false),
+            covered: AtomicBool::new(win::fullscreen()),
+            visible: AtomicBool::new(true),
             hz: AtomicU32::new(win::refresh_rate()),
             rest: Mutex::default(),
             bell: Condvar::new(),
@@ -94,6 +100,33 @@ impl Shell {
     /// 使用者離開座位或正在省電，動畫可以慢一點。
     pub fn drowsy(&self) -> bool {
         self.drowsy.load(Relaxed)
+    }
+
+    /// 主螢幕上有全螢幕程式。
+    pub fn covered(&self) -> bool {
+        self.covered.load(Relaxed)
+    }
+
+    pub fn set_visible(&self, visible: bool) {
+        self.visible.store(visible, Relaxed);
+    }
+
+    /// 睡到有人叫；全螢幕期間順便留意它結束了沒。
+    fn sleep(&self) {
+        const PEEK: Duration = Duration::from_secs(1);
+        let mut rest = self.rest.lock().unwrap();
+        while rest.resting {
+            if !self.covered() {
+                rest = self.bell.wait(rest).unwrap();
+                continue;
+            }
+            rest = self.bell.wait_timeout(rest, PEEK).unwrap().0;
+            if rest.resting && !win::fullscreen() {
+                drop(rest);
+                self.covered.store(false, Relaxed);
+                return self.wake();
+            }
+        }
     }
 
     /// 主螢幕每秒更新幾次。
@@ -139,7 +172,7 @@ impl Shell {
                 drop(rest);
                 window.show(false);
                 shown = false;
-                drop(self.bell.wait_while(self.rest.lock().unwrap(), |r| r.resting).unwrap());
+                self.sleep();
                 // 醒來先確認位置再露面。
                 (since_chores, chores) = (CHORES, 0);
             } else {
@@ -154,11 +187,16 @@ impl Shell {
                     self.hz.store(win::refresh_rate(), Relaxed);
                 }
                 chores = chores.wrapping_add(1);
-                if !shown {
-                    shown = true;
-                    window.show(true);
+                let covered = win::fullscreen();
+                if self.covered.swap(covered, Relaxed) != covered {
                     self.ctx.request_repaint();
                 }
+            }
+            let visible = self.visible.load(Relaxed);
+            if shown != visible {
+                shown = visible;
+                window.show(visible);
+                self.ctx.request_repaint();
             }
 
             let at = self.cursor();
