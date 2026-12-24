@@ -202,10 +202,6 @@ impl eframe::App for App {
         self.receive(ctx);
         let dt = self.last.elapsed().as_secs_f32();
         self.last = Instant::now();
-        // 全螢幕期間時間暫停，提示留到回桌面再演。
-        if self.shell.covered() {
-            return;
-        }
         self.clock += dt;
         if self.demo.as_ref().is_some_and(|d| d.over(self.clock)) {
             self.end_demo();

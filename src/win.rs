@@ -1,4 +1,4 @@
-//! Windows 視窗細節：置頂、不搶焦點、滑鼠穿透、全螢幕偵測、開機啟動、提示音。
+//! Windows 視窗細節：置頂、不搶焦點、滑鼠穿透、開機啟動、提示音。
 use crate::model::Persona;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
@@ -187,27 +187,6 @@ impl Window {
     pub fn show(&self, on: bool) {
         let cloak = i32::from(!on);
         unsafe { DwmSetWindowAttribute(self.0, DWMWA_CLOAK as u32, (&raw const cloak).cast(), size_of_val(&cloak) as u32) };
-    }
-
-    /// 主螢幕上有全螢幕程式（遊戲、影片）時該讓位。
-    pub fn covered_by_fullscreen(&self) -> bool {
-        unsafe {
-            let front = GetForegroundWindow();
-            if front.is_null() || front == self.0 || front == GetShellWindow() {
-                return false;
-            }
-            let mut name = [0u16; 64];
-            let n = GetClassNameW(front, name.as_mut_ptr(), 64).max(0) as usize;
-            if matches!(String::from_utf16_lossy(&name[..n]).as_str(), "WorkerW" | "Progman" | "Shell_TrayWnd" | "XamlExplorerHostIslandWindow") {
-                return false;
-            }
-            let mut r: RECT = std::mem::zeroed();
-            GetWindowRect(front, &mut r);
-            let primary = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-            let area = monitor_rect(primary);
-            let framed = GetWindowLongPtrW(front, GWL_STYLE) & WS_CAPTION as isize == WS_CAPTION as isize;
-            !framed && r.left <= area.left && r.top <= area.top && r.right >= area.right && r.bottom >= area.bottom
-        }
     }
 }
 

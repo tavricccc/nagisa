@@ -1,4 +1,4 @@
-//! 視窗看守執行緒：滑鼠穿透、置頂、全螢幕讓位，以及沒事時把視窗整個收掉。
+//! 視窗看守執行緒：滑鼠穿透、置頂，以及沒事時把視窗整個收掉。
 //!
 //! 視窗平常整片可穿透，收不到滑鼠事件，所以由這裡輪詢游標並叫醒介面。
 use crate::win::{self, Window};
@@ -56,7 +56,6 @@ pub struct Shell {
     layout: Mutex<Layout>,
     /// 視窗左上角
     origin: Mutex<(i32, i32)>,
-    covered: AtomicBool,
     /// 介面已經在連續更新，不必再叫它
     busy: AtomicBool,
     drowsy: AtomicBool,
@@ -73,7 +72,6 @@ impl Shell {
             ctx,
             origin: Mutex::new(window.place(layout.size.0, layout.size.1)),
             layout: Mutex::new(layout),
-            covered: AtomicBool::new(false),
             busy: AtomicBool::new(false),
             drowsy: AtomicBool::new(false),
             hz: AtomicU32::new(win::refresh_rate()),
@@ -91,11 +89,6 @@ impl Shell {
 
     pub fn set_busy(&self, busy: bool) {
         self.busy.store(busy, Relaxed);
-    }
-
-    /// 有全螢幕程式，島已經讓位。
-    pub fn covered(&self) -> bool {
-        self.covered.load(Relaxed)
     }
 
     /// 使用者離開座位或正在省電，動畫可以慢一點。
@@ -147,7 +140,7 @@ impl Shell {
                 window.show(false);
                 shown = false;
                 drop(self.bell.wait_while(self.rest.lock().unwrap(), |r| r.resting).unwrap());
-                // 醒來先確認位置與全螢幕，再決定要不要露面。
+                // 醒來先確認位置再露面。
                 (since_chores, chores) = (CHORES, 0);
             } else {
                 drop(rest);
@@ -161,18 +154,11 @@ impl Shell {
                     self.hz.store(win::refresh_rate(), Relaxed);
                 }
                 chores = chores.wrapping_add(1);
-                let covered = window.covered_by_fullscreen();
-                self.covered.store(covered, Relaxed);
-                if shown == covered {
-                    shown = !covered;
-                    window.show(shown);
+                if !shown {
+                    shown = true;
+                    window.show(true);
                     self.ctx.request_repaint();
                 }
-            }
-            if self.covered() {
-                std::thread::sleep(CHORES);
-                since_chores = CHORES;
-                continue;
             }
 
             let at = self.cursor();
