@@ -39,6 +39,7 @@ target\release\t3-island.exe
 
 - `cargo test`
 - `cargo run --bin island-shot [場景]`：不開視窗，把各場景畫成 `out/*.png`
+- `cargo run --release --bin island-shot -- --bench [場景]`：量每一幀花多少時間，改動畫面前後各跑一次比較
 - `tools/cutout.py`、`tools/icon.py`：立繪去背、產生圖示
 
 ## 授權
