@@ -181,7 +181,7 @@ impl Stage {
     /// 還有動畫沒跑完，需要每一幀都畫。
     pub fn moving(&self, t: f32) -> bool {
         self.actors.iter().any(|a| {
-            a.exit.is_some() || t - a.changed < 0.8 || t - a.ticked < 1.0 || [&a.presence, &a.focus, &a.spot].iter().any(|s| !s.settled(1.0))
+            a.exit.is_some() || t - a.changed < 0.8 || t - a.ticked < 1.0 || [&a.presence, &a.open, &a.focus, &a.spot].iter().any(|s| !s.settled(1.0))
         })
     }
 

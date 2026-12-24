@@ -32,6 +32,7 @@ pub fn watch(send: impl Fn(Update) -> bool + Send + 'static) {
     std::thread::Builder::new()
         .name("t3-feed".into())
         .spawn(move || {
+            crate::win::economy(true);
             let mut feed: Option<Feed> = None;
             let mut last: Option<Snapshot> = None;
             loop {
@@ -65,7 +66,13 @@ pub fn watch(send: impl Fn(Update) -> bool + Send + 'static) {
                         return;
                     }
                 }
-                std::thread::sleep(Duration::from_millis(if feed.is_some() { 450 } else { 2500 }));
+                // 沒有人在工作時，晚半秒發現新的人看不出差別。
+                let quiet = last.as_ref().is_none_or(|s| s.agents.is_empty());
+                std::thread::sleep(Duration::from_millis(match feed {
+                    None => 2500,
+                    Some(_) if quiet => 1000,
+                    Some(_) => 450,
+                }));
             }
         })
         .expect("無法建立監看執行緒");

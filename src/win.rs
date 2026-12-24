@@ -6,8 +6,10 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON, VK_RBUTTON};
+use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows_sys::Win32::System::Registry::*;
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -104,6 +106,39 @@ pub fn cursor() -> (i32, i32) {
     (p.x, p.y)
 }
 
+/// 幾分鐘沒碰鍵盤滑鼠，或開了 Windows 的省電模式。
+pub fn drowsy() -> bool {
+    const AWAY_MS: u32 = 3 * 60 * 1000;
+    unsafe {
+        let mut input = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        let away = GetLastInputInfo(&mut input) != 0 && GetTickCount().wrapping_sub(input.dwTime) > AWAY_MS;
+        let mut power: SYSTEM_POWER_STATUS = std::mem::zeroed();
+        away || GetSystemPowerStatus(&mut power) != 0 && power.SystemStatusFlag == 1
+    }
+}
+
+/// 主螢幕每秒更新幾次；問不到時當作 60。
+pub fn refresh_rate() -> u32 {
+    unsafe {
+        let mut mode: DEVMODEW = std::mem::zeroed();
+        mode.dmSize = size_of::<DEVMODEW>() as u16;
+        let known = EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut mode) != 0;
+        // 0 與 1 代表「硬體預設值」
+        if known && mode.dmDisplayFrequency > 1 { mode.dmDisplayFrequency } else { 60 }
+    }
+}
+
+/// 讓目前的執行緒改用省電的方式跑（低時脈、效率核心），或恢復正常。
+pub fn economy(on: bool) {
+    let state = THREAD_POWER_THROTTLING_STATE {
+        Version: THREAD_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: if on { THREAD_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
+    };
+    // 舊版 Windows 不支援時會失敗，照原本的方式跑就好。
+    unsafe { SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, (&raw const state).cast(), size_of_val(&state) as u32) };
+}
+
 pub struct Window(HWND);
 
 impl Window {
@@ -148,6 +183,11 @@ impl Window {
 
     pub fn show(&self, on: bool) {
         unsafe { ShowWindow(self.0, if on { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+    }
+
+    /// 請視窗重畫；藏起來期間的更新要求都不算數，露面時要補一次。
+    pub fn redraw(&self) {
+        unsafe { InvalidateRect(self.0, std::ptr::null(), 0) };
     }
 
     /// 主螢幕上有全螢幕程式（遊戲、影片）時該讓位。

@@ -1,7 +1,7 @@
 //! 把資料、島、視窗與系統匣接在一起。
 use crate::demo;
 use crate::feed::{self, Update};
-use crate::island::{Action, Island, Pointer, Tone, CANVAS};
+use crate::island::{Action, Island, Pace, Pointer, Tone, CANVAS};
 use crate::model::{Agent, Snapshot};
 use crate::remote::{Access, Remote, Report};
 use crate::settings::Settings;
@@ -47,6 +47,9 @@ struct App {
     inbox: Receiver<Message>,
     clock: f32,
     last: Instant,
+    began: Instant,
+    /// 介面執行緒目前是不是用省電的方式跑
+    thrifty: bool,
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -72,24 +75,24 @@ impl App {
         let shell = Shell::start(handle.hwnd.get(), Layout { size: physical(CANVAS, ctx), ..Default::default() }, ctx.clone());
 
         let (send, inbox) = channel();
-        let (feed_send, wake) = (send.clone(), ctx.clone());
+        let (feed_send, wake) = (send.clone(), shell.clone());
         feed::watch(move |update| {
             let alive = feed_send.send(Message::Feed(Box::new(update))).is_ok();
-            wake.request_repaint();
+            wake.wake();
             alive
         });
-        let (remote_send, wake) = (send.clone(), ctx.clone());
+        let (remote_send, wake) = (send.clone(), shell.clone());
         let remote = Remote::start(move |report| {
             // 介面已關閉時收不到也無妨。
             let _ = remote_send.send(Message::Remote(report));
-            wake.request_repaint();
+            wake.wake();
         });
         let settings = Settings::load();
-        let wake = ctx.clone();
+        let wake = shell.clone();
         let tray = Tray::new(&settings, move |command| {
             // 介面已關閉時收不到也無妨。
             let _ = send.send(Message::Command(command));
-            wake.request_repaint();
+            wake.wake();
         })
         .map_err(|e| e.to_string())?;
 
@@ -97,7 +100,7 @@ impl App {
         island.hide_when_idle = settings.hide_when_idle;
         island.mine = settings.mine;
         island.set_theme(settings.theme);
-        let mut app = Self { island, demo: None, settings, shell, tray, remote, access: Access::Off, everyone: Everyone::default(), inbox, clock: 0.0, last: Instant::now() };
+        let mut app = Self { island, demo: None, settings, shell, tray, remote, access: Access::Off, everyone: Everyone::default(), inbox, clock: 0.0, last: Instant::now(), began: Instant::now(), thrifty: false };
         if std::env::args().any(|a| a == "--demo") {
             app.start_demo();
         }
@@ -195,12 +198,12 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let calls = self.shell.calls();
         self.receive(ctx);
         let dt = self.last.elapsed().as_secs_f32();
         self.last = Instant::now();
         // 全螢幕期間時間暫停，提示留到回桌面再演。
         if self.shell.covered() {
-            ctx.request_repaint_after(Duration::from_secs(1));
             return;
         }
         self.clock += dt;
@@ -230,19 +233,70 @@ impl eframe::App for App {
         let px = |v: f32| (v * ppp).round() as i32;
         let hit = if island.concealed() { (0, 0, 0, 0) } else { (px(r.left()), px(r.top()), px(r.right()), px(r.bottom())) };
         self.shell.set_layout(Layout { size: physical(CANVAS, ctx), island: hit });
-        ctx.request_repaint_after(Duration::from_millis(match () {
-            _ if island.concealed() => 1000,
-            _ if island.lively() => 0,
-            _ if island.idle() => 100,
-            _ => 40,
-        }));
+        let pace = island.pace();
+        self.shell.set_busy(pace == Pace::Full);
+        // 剛啟動時視窗還沒真的露面，等它穩定再關。
+        if pace == Pace::Gone && self.demo.is_none() && self.began.elapsed() > SETTLE_IN {
+            self.shell.rest(calls);
+        } else {
+            let wait = interval(pace, self.shell.hz(), self.shell.drowsy());
+            // egui 會自己先扣掉一幀的時間，要補回來才是真正想等的長度。
+            ctx.request_repaint_after(if wait.is_zero() { wait } else { wait + Duration::from_secs_f32(ctx.input(|i| i.predicted_dt)) });
+        }
+        if self.thrifty != (pace < Pace::Calm) {
+            self.thrifty = !self.thrifty;
+            win::economy(self.thrifty);
+        }
         for action in actions {
             self.act(action);
         }
     }
 }
 
+/// 啟動後至少這麼久才會整個休眠
+const SETTLE_IN: Duration = Duration::from_secs(3);
+
+/// 兩幀之間等多久；零代表跟著螢幕更新。
+fn interval(pace: Pace, hz: u32, drowsy: bool) -> Duration {
+    Duration::from_millis(match pace {
+        // 高更新率螢幕隔幾次才畫一張：再高眼睛看不出差別，電卻照算。
+        Pace::Full => {
+            let skip = hz.div_ceil(150).max(1) - 1;
+            return Duration::from_secs(1) * skip / hz.max(1);
+        }
+        Pace::Calm => 33,
+        Pace::Work if drowsy => 80,
+        Pace::Work => 40,
+        Pace::Doze if drowsy => 250,
+        Pace::Doze => 100,
+        Pace::Gone => 1000,
+    })
+}
+
 fn physical(size: Vec2, ctx: &egui::Context) -> (i32, i32) {
     let ppp = ctx.pixels_per_point();
     ((size.x * ppp).round() as i32, (size.y * ppp).round() as i32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fast_screens_do_not_mean_more_frames() {
+        let fps = |hz: u32| {
+            // 等完之後還要對齊到下一次螢幕更新
+            let frames = (interval(Pace::Full, hz, false).as_secs_f32() * hz as f32).round() as u32 + 1;
+            hz / frames
+        };
+        assert_eq!([60, 120, 144, 165, 210, 240, 360].map(fps), [60, 120, 144, 82, 105, 120, 120]);
+    }
+
+    #[test]
+    fn slower_when_nobody_is_looking() {
+        for pace in [Pace::Work, Pace::Doze] {
+            assert!(interval(pace, 60, true) > interval(pace, 60, false));
+        }
+        assert_eq!(interval(Pace::Full, 60, true), Duration::ZERO, "正在演的動畫不受影響");
+    }
 }

@@ -17,6 +17,9 @@ mod mcp;
 use mcp::{Client, Error};
 
 const POLL: Duration = Duration::from_secs(3);
+/// 其他電腦好一陣子沒人工作時，隔久一點再問；每問一次對方也要動起來
+const POLL_QUIET: Duration = Duration::from_secs(6);
+const QUIET_ROUNDS: u32 = 20;
 /// 每隔幾輪重新確認有哪些電腦連著
 const LINKS_EVERY: u32 = 10;
 /// 連續幾輪問不到才當作離線，網路抖一下不會整組人消失又出現
@@ -65,12 +68,13 @@ impl Remote {
 }
 
 fn work(inbox: &Receiver<Order>, send: &dyn Fn(Report)) {
+    win::economy(true);
     let mut token = access::load();
     let mut watcher = Watcher::default();
     send(Report::Access(if token.is_some() { Access::On } else { Access::Off }));
     loop {
         let order = match &token {
-            Some(_) => inbox.recv_timeout(POLL),
+            Some(_) => inbox.recv_timeout(watcher.patience()),
             None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         match order {
@@ -126,6 +130,8 @@ struct Watcher {
     round: u32,
     machines: Vec<Machine>,
     last: Vec<Agent>,
+    /// 連續幾輪沒有人在工作
+    quiet: u32,
 }
 
 /// 一台連著的電腦。
@@ -154,6 +160,10 @@ trait Ask {
 }
 
 impl Watcher {
+    fn patience(&self) -> Duration {
+        if self.quiet >= QUIET_ROUNDS { POLL_QUIET } else { POLL }
+    }
+
     fn poll(&mut self, token: &str) -> Result<Vec<Update>, Error> {
         let mut client = match self.client.take() {
             Some(c) => c,
@@ -205,6 +215,7 @@ impl Watcher {
             }
         }
         let agents: Vec<Agent> = self.machines.iter().flat_map(|m| m.present.iter().cloned()).collect();
+        self.quiet = if agents.is_empty() { self.quiet.saturating_add(1) } else { 0 };
         let mut updates = Vec::new();
         if agents != self.last {
             self.last.clone_from(&agents);

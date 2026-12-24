@@ -48,6 +48,10 @@ const MEMBER_STAY: f32 = 0.7;
 const MEMBER_GAP: f32 = 0.32;
 /// 同一位主導者的派工（交件）在這段時間內接連發生，就併成一幕
 const JOIN: f32 = 3.2;
+/// 滑鼠停下這麼久之後，展開的畫面才放慢
+const STIR: f32 = 0.7;
+/// 提示的出場演完、字也打完的時間
+const SETTLE: f32 = 4.0;
 /// 沒有人工作後，膠囊再留幾秒才收起來
 const IDLE_STAY: f32 = 5.0;
 const RECENT_KEEP: usize = 3;
@@ -134,6 +138,21 @@ pub enum View {
     Studio,
 }
 
+/// 畫面現在需要更新得多勤；越後面越勤。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Pace {
+    /// 整座島收起來了，不必畫
+    Gone,
+    /// 膠囊上只有人在睡
+    Doze,
+    /// 膠囊上有人在忙
+    Work,
+    /// 展開著，但沒有東西在移動
+    Calm,
+    /// 有東西正在變形、飛行，或滑鼠在動
+    Full,
+}
+
 /// 使用者在島上做的事，由外殼執行。
 #[derive(Debug, PartialEq)]
 pub enum Action {
@@ -203,6 +222,8 @@ pub struct Island {
     scroll: Spring,
     fluid: Fluid,
     cursor: Option<Pos2>,
+    /// 滑鼠上次在島上有動作的時間
+    stirred: f32,
     clicked: bool,
     /// 按鍵是否按著、是不是這一刻才按下去
     down: bool,
@@ -252,6 +273,7 @@ impl Default for Island {
             scroll: Spring::new(0.0, 260.0, 1.0),
             fluid: Fluid::new(),
             cursor: None,
+            stirred: f32::NEG_INFINITY,
             clicked: false,
             down: false,
             pressed: false,
@@ -366,7 +388,11 @@ impl Island {
         self.dt = dt;
         let rect = self.rect();
         let inside = pointer.at.is_some_and(|p| self.hull().expand2(Vec2::new(4.0, 3.0)).contains(p));
-        self.cursor = pointer.at.filter(|_| inside);
+        let cursor = pointer.at.filter(|_| inside);
+        if cursor != self.cursor || inside && (pointer.down || pointer.scroll != 0.0) {
+            self.stirred = t;
+        }
+        self.cursor = cursor;
         self.clicked = pointer.clicked && inside;
         self.pressed = pointer.down && !self.down;
         self.down = pointer.down;
@@ -520,23 +546,24 @@ impl Island {
         Rect::from_min_size(Pos2::new((CANVAS.x - w) / 2.0, y), Vec2::new(w, h))
     }
 
-    /// 還需要連續更新畫面嗎？
-    pub fn lively(&self) -> bool {
-        self.view != View::Pill
-            || self.blend < 1.0
-            || [&self.w, &self.h].iter().any(|s| !s.settled(100.0))
-            || !self.shown.settled(1.0)
-            || self.fluid.animating()
-            || self.cursor.is_some()
-            || self.chatting()
+    /// 畫面現在需要更新得多勤。
+    pub fn pace(&self) -> Pace {
+        let turning = self.blend < 1.0
+            || [&self.w, &self.h, &self.scroll].iter().any(|s| !s.settled(100.0))
+            || ![&self.shown, &self.squeeze].iter().all(|s| s.settled(1.0))
             || self.t - self.skin_at < 0.5
-            || self.stage.moving(self.t)
-            || self.drops_moving()
-            || self.t - self.line.at < 0.6
-    }
-
-    pub fn idle(&self) -> bool {
-        self.stage.actors.is_empty()
+            || self.t - self.stirred < STIR
+            || self.fluid.animating()
+            || self.stage.moving(self.t);
+        let playing = self.popup.as_ref().is_some_and(|p| p.since < SETTLE || matches!(p.what, Popup::Squad { .. }));
+        match self.view {
+            _ if self.concealed() => Pace::Gone,
+            _ if turning || playing || self.chatting() => Pace::Full,
+            View::Pill if self.drops_moving() || self.t - self.line.at < 0.6 => Pace::Full,
+            View::Pill if self.stage.actors.is_empty() => Pace::Doze,
+            View::Pill => Pace::Work,
+            _ => Pace::Calm,
+        }
     }
 
     pub fn concealed(&self) -> bool {
