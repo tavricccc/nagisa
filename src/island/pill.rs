@@ -198,14 +198,6 @@ impl Island {
                 }
             }
             (None, Status::Asking) => c.ring_centered(x, y, ring + 0.6 * (t * 5.0).sin(), 2.0, c.skin.yellow),
-            (None, Status::Working) => {
-                // 每個人轉的起點錯開，才不會整排同步
-                let phase = (seed(&agent.who.id) % 63) as f32 / 10.0;
-                let a = t * 3.4 + phase;
-                let sweep = 1.5 + 0.7 * (t * 1.7 + phase).sin();
-                c.ring_centered(x, y, ring, 1.4, alpha(accent, 0.18));
-                c.arc(x, y, ring, a, a + sweep, 1.8, accent);
-            }
             _ => c.ring_centered(x, y, ring, 1.2, alpha(accent, 0.35)),
         }
     }
