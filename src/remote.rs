@@ -1,6 +1,7 @@
 //! 其他電腦上的 T3 Code：透過本機 T3 已建立的「連結環境」唯讀查詢，整理成島上看得到的人與事件。
 //!
-//! 只連本機的 T3 伺服器，由它轉問其他電腦；授權由使用者在瀏覽器同意，範圍只有讀取。
+//! 平常只連本機的 T3 伺服器，由它轉問其他電腦。只有申請授權時會經過 T3 Connect 的網址，
+//! 由使用者在瀏覽器同意，範圍只有讀取。
 
 use crate::feed::{self, family_order, millis, tidy, Activity, Item, Update};
 use crate::model::*;

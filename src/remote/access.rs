@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// 等使用者在網頁上按同意的時間
@@ -48,23 +49,30 @@ pub fn revoke(token: &str) {
 }
 
 fn http() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).build()
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(20));
+    match native_tls::TlsConnector::new() {
+        Ok(tls) => agent.tls_connector(Arc::new(tls)).build(),
+        // 沒有加密連線仍可走本機授權；走 https 時會回報錯誤。
+        Err(_) => agent.build(),
+    }
 }
 
-/// 走完一次授權，回傳憑證；失敗時回傳可以直接給使用者看的說明。
+/// 請使用者同意並取得憑證；失敗時回傳可以直接給使用者看的說明。
 pub fn request() -> Result<String, String> {
     let origin = feed::server().ok_or("T3 Code 沒有在執行，請先打開它。")?;
-    let trouble = |what: &str, e: &dyn std::fmt::Display| format!("無法向 T3 Code 申請授權（{what}）：{e}");
+    // 走 T3 Connect 的網址時，登入過的人按一下就能同意；沒開 T3 Connect 則用本機頁面。
+    authorize(&public_origin().unwrap_or(origin), win::open_url)
+}
+
+/// 走完一次授權。T3 只在「使用者按同意的那個網址」兌換同意碼，所以每一步都用同一個 `door`。
+fn authorize(door: &str, open: impl FnOnce(&str)) -> Result<String, String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| trouble("等待回覆", &e))?;
     let back = format!("http://{}/callback", listener.local_addr().map_err(|e| trouble("等待回覆", &e))?);
 
     let form = json!({ "client_name": "T3 Code 動態島", "redirect_uris": [back], "token_endpoint_auth_method": "none" });
-    let reply = http().post(&format!("{origin}/oauth/mcp/register")).set("content-type", "application/json").send_string(&form.to_string());
-    let reply = reply.map_err(|e| trouble("登記", &e))?.into_string().map_err(|e| trouble("登記", &e))?;
-    let client = serde_json::from_str::<Value>(&reply).ok().and_then(|v| v["client_id"].as_str().map(str::to_owned)).ok_or_else(|| trouble("登記", &"回應不完整"))?;
+    let register = http().post(&format!("{door}/oauth/mcp/register")).set("content-type", "application/json");
+    let client = field(register.send_string(&form.to_string()), "client_id", "登記")?;
 
-    // 走 T3 Connect 的網址時，登入過的人按一下就能同意；沒開 T3 Connect 則用本機頁面。
-    let door = public_origin().unwrap_or_else(|| origin.clone());
     let resource = format!("{door}/mcp");
     let (verifier, state) = (random(), random());
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -82,7 +90,7 @@ pub fn request() -> Result<String, String> {
         ],
     )
     .map_err(|e| trouble("網址", &e))?;
-    win::open_url(page.as_str());
+    open(page.as_str());
 
     let code = wait(&listener, &state)?;
     let fields = [
@@ -93,10 +101,24 @@ pub fn request() -> Result<String, String> {
         ("code_verifier", &verifier),
         ("resource", &resource),
     ];
-    let reply = http().post(&format!("{origin}/oauth/mcp/token")).send_form(&fields);
-    let reply = reply.map_err(|e| trouble("換取憑證", &e))?.into_string().map_err(|e| trouble("換取憑證", &e))?;
-    let reply: Value = serde_json::from_str(&reply).map_err(|e| trouble("換取憑證", &e))?;
-    reply["access_token"].as_str().map(str::to_owned).ok_or_else(|| trouble("換取憑證", &"回應不完整"))
+    field(http().post(&format!("{door}/oauth/mcp/token")).send_form(&fields), "access_token", "換取憑證")
+}
+
+fn trouble(step: &str, why: &dyn std::fmt::Display) -> String {
+    format!("無法向 T3 Code 申請授權（{step}）：{why}")
+}
+
+/// 取出回應裡的欄位；T3 拒絕時附上它說的原因。
+#[allow(clippy::result_large_err)] // ureq 自己的錯誤型別
+fn field(reply: Result<ureq::Response, ureq::Error>, key: &str, step: &str) -> Result<String, String> {
+    let reply = match reply {
+        Ok(reply) | Err(ureq::Error::Status(_, reply)) => reply,
+        Err(error) => return Err(trouble(step, &error)),
+    };
+    let status = reply.status();
+    let body: Value = reply.into_string().ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let why = || body["error_description"].as_str().map_or(format!("回應 {status}"), str::to_owned);
+    body[key].as_str().map(str::to_owned).ok_or_else(|| trouble(step, &why()))
 }
 
 /// T3 自己公布的對外網址（`t3 mcp url`）。
@@ -170,6 +192,48 @@ fn parse(request: &str, state: &str) -> Option<Result<String, String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::remote::mcp::tests::serve;
+
+    /// 使用者按下同意：瀏覽器帶著同意碼回到島。
+    fn approve(page: &str) {
+        let page = url::Url::parse(page).unwrap();
+        let get = |key: &str| page.query_pairs().find(|(k, _)| k == key).unwrap().1.into_owned();
+        let back = format!("{}?code=yes&state={}", get("redirect_uri"), get("state"));
+        std::thread::spawn(move || ureq::get(&back).call().unwrap());
+    }
+
+    #[test]
+    fn the_code_is_redeemed_where_it_was_approved() {
+        let json = "200 OK\r\ncontent-type: application/json";
+        let (door, server) = serve(vec![(json, r#"{"client_id":"me"}"#.into()), (json, r#"{"access_token":"key"}"#.into())]);
+        let mut shown = String::new();
+        let token = authorize(&door, |page| {
+            shown = page.to_owned();
+            approve(page);
+        });
+        assert_eq!(token.as_deref(), Ok("key"));
+        assert!(shown.starts_with(&format!("{door}/oauth/mcp/authorize?")));
+        let seen = server.join().unwrap();
+        // 兌換時的 resource 必須和同意時一樣，也必須送到同一台
+        let resource: String = url::form_urlencoded::byte_serialize(format!("{door}/mcp").as_bytes()).collect();
+        assert!(seen[1].starts_with("POST /oauth/mcp/token") && seen[1].contains(&resource) && seen[1].contains("code=yes"), "{}", seen[1]);
+    }
+
+    #[test]
+    fn a_refusal_says_why() {
+        let json = "200 OK\r\ncontent-type: application/json";
+        let refusal = r#"{"error":"invalid_grant","error_description":"The authorization code is invalid or expired."}"#;
+        let (door, _server) = serve(vec![(json, r#"{"client_id":"me"}"#.into()), ("400 Bad Request", refusal.into())]);
+        assert!(authorize(&door, approve).unwrap_err().ends_with("invalid or expired."));
+    }
+
+    /// 對真的 T3 Connect 走到兌換那一步（假的同意碼會被拒絕），確認加密連線與網址都通。
+    #[test]
+    #[ignore = "需要執行中的 T3 Code 與 T3 Connect"]
+    fn the_real_door_answers() {
+        let why = authorize(&public_origin().unwrap(), approve).unwrap_err();
+        assert!(why.ends_with("The authorization code is invalid or expired."), "{why}");
+    }
 
     #[test]
     fn only_the_matching_reply_is_accepted() {

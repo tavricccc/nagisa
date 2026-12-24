@@ -31,7 +31,7 @@ target\release\t3-island.exe
 1. 在 T3 Code 的設定 → Environments 按「Link an environment」，連結另一台電腦
 2. 系統匣圖示按右鍵，選「顯示其他電腦」，在打開的網頁按同意
 
-授權範圍只有讀取，30 天到期後選單會請你重新同意；再按一次選單就會撤銷。憑證以 Windows 帳號加密存在 `%APPDATA%\t3-island`。島只和這台的 T3 Code 通訊，由它轉問其他電腦。
+授權範圍只有讀取，30 天到期後選單會請你重新同意；再按一次選單就會撤銷。憑證以 Windows 帳號加密存在 `%APPDATA%\t3-island`。島平常只和這台的 T3 Code 通訊，由它轉問其他電腦；只有申請授權時會經過你的 T3 Connect 網址。
 
 ## 開發
 
