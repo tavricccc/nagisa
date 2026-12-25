@@ -1,17 +1,18 @@
 [package]
-name = "t3-island"
+name = "nagisa"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "T3 Code 動態島：在螢幕頂端顯示正在工作的 AI 夥伴"
-default-run = "t3-island"
+repository = "https://github.com/tavricccc/nagisa"
+description = "Your T3 Code agents, as characters at the top of your screen"
+default-run = "nagisa"
 
 [lib]
-name = "t3_island"
+name = "nagisa"
 path = "src/lib.rs"
 
 [[bin]]
-name = "t3-island"
+name = "nagisa"
 path = "src/main.rs"
 
 # 開發用：不開視窗，直接把畫面算成 PNG。

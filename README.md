@@ -1,51 +1,108 @@
-# T3 Code 動態島
+<p align="center">
+  <img src="assets/icon.png" alt="" width="96">
+</p>
 
-在螢幕頂端顯示 T3 Code 裡正在工作的 AI。每個模型由對應的娘化角色登場。
+<h1 align="center">Nagisa</h1>
 
-![畫面](docs/preview.png)
+<p align="center"><b>Your T3 Code agents, as characters at the top of your screen.</b></p>
 
-- **平常**：小膠囊，所有人的頭像疊成一排，旁邊只寫「處理中」。不會自己展開
-- **滑鼠移上去**：展開成卡片，看每個人的進度；子代理和主代理站在同一塊底座上。停在某張卡片上會攤開她說的話和待辦清單。讀寫檔案時會寫出是哪一個，其他動作一律寫「處理中」
-- **有人要問你**：頭像移到最前面、亮黃圈，直到你回答；移上去看得到問題與選項，點一下跳到 T3 Code 的那個對話回答
-- **有人做完**：頭像打勾，幾秒後離開
-- **有人失敗**：頭像變紅，留到你展開看過
-- **代理之間傳話、派工、回報、交接**：雙方往兩邊讓開，幾張紙一張接一張飛過去，像舊版 Windows 的複製動畫；面板開著時直接在卡片之間飛
-- **同一個模型開好幾個對話**：髮飾、配色與姿勢各不相同，一眼分得出來
-- **音樂**：Spotify、瀏覽器等正在播的歌會以小封面出現在膠囊上；移上去可以暫停、換歌、拖曳進度。暫停幾秒後自己離開，不想看到就取消勾選系統匣選單的「顯示音樂」
-- **其他電腦的 T3 Code**：和這台的一起顯示在同一座島上
-- **主題**：系統匣選單的「主題」有六套現成的，也能自己拖底色與主色，文字會自動保持清楚
+<p align="center">
+  <a href="#get-started">Get started</a> ·
+  <a href="#what-you-get">Features</a> ·
+  <a href="#your-data">Privacy</a>
+  <br>
+  <strong>English</strong> · <a href="README.zh-TW.md">繁體中文</a>
+</p>
 
-沒人工作、也沒在播音樂時，過幾秒會整座收起來，有人開工或開始播歌再出現；不想收就取消勾選系統匣選單的「沒有工作時隱藏」。
+<p align="center">
+  <img src="docs/preview.png" alt="Nagisa opened at the top of the screen: four agents as character cards, each with its task and time" width="820">
+</p>
 
-玩遊戲、看影片等全螢幕時整座島會收起來，音樂也是；只有 AI 要問你、做完或失敗時，那一位才會出現。
+You hand work to a few agents, switch to something else, and then keep going back to check on them. Nagisa saves you the trip. It's a small island at the edge of your screen that shows who is working in [T3 Code](https://github.com/pingdotgg/t3code), and tells you when one of them needs you.
 
-## 執行
+Every model has its own character: Claude, GPT, Gemini, DeepSeek, Grok, Kimi, Qwen and more. *Nagisa* (渚) is Japanese for the water's edge.
+
+## Get started
+
+You need Windows 10 or 11, T3 Code, and [Rust](https://rustup.rs). There is no installer yet, so you build it yourself:
 
 ```
+git clone https://github.com/tavricccc/nagisa
+cd nagisa
 cargo build --release
-target\release\t3-island.exe
+target\release\nagisa.exe
 ```
 
-加上 `--demo` 會先演一遍示範。系統匣圖示按右鍵可開關提示音、閒置時隱藏、音樂、開機啟動。
+Start some work in T3 Code and the island appears. To see it without any, run `nagisa.exe --demo`.
 
-這台電腦的狀態直接讀 `~/.t3/userdata`，不寫入。
+Everything else is in the tray icon's right-click menu, including starting with Windows. The interface is in Traditional Chinese.
 
-## 顯示其他電腦
+## What you get
 
-1. 在 T3 Code 的設定 → Environments 按「Link an environment」，連結另一台電腦
-2. 系統匣圖示按右鍵，選「顯示其他電腦」，在打開的網頁按同意
+### A pill that stays out of the way
 
-授權範圍只有讀取，30 天到期後選單會請你重新同意；再按一次選單就會撤銷。憑證以 Windows 帳號加密存在 `%APPDATA%\t3-island`。島平常只和這台的 T3 Code 通訊，由它轉問其他電腦；只有申請授權時會經過你的 T3 Connect 網址。
+<p align="center">
+  <img src="docs/pill.png" alt="Three pills: a stack of faces at work, two agents passing papers to each other, and one with a yellow ring asking a question" width="720">
+</p>
 
-## 開發
+Everyone at work is stacked in one small pill. It never opens by itself, and it slips away when nobody is working. When agents hand work to each other, sheets of paper fly between them.
 
-- `cargo test`
-- `cargo run --bin island-shot [場景]`：不開視窗，把各場景畫成 `out/*.png`
-- `cargo run --release --bin island-shot -- --bench [場景]`：量每一幀花多少時間，改動畫面前後各跑一次比較
-- `tools/cutout.py`、`tools/icon.py`：立繪去背、產生圖示
+### The whole team on hover
 
-## 授權
+Move the mouse over it to see each agent's task and how long it has been at it. Subagents share a base with the agent that sent them. Rest on a card to read what the agent last said and its to-do list.
 
-程式碼採 MIT。動畫、島形與繪圖部分來自 [小糖岛仔](https://github.com/Renly1994/xiaotang-daozai)（MIT，見 `licenses/`）。
+### A nudge when you're needed
 
-角色立繪**不是** MIT，部分禁止商用，見 [assets/chara/CREDITS.md](assets/chara/CREDITS.md)。
+<p align="center">
+  <img src="docs/ask.png" alt="An agent's card lit in yellow, with its question and four possible answers" width="820">
+</p>
+
+An agent with a question moves to the front with a yellow ring and stays there until you answer. Hover to read the question, click to land in that conversation in T3 Code. Finished agents get a check mark. Failed ones turn red and wait until you've looked.
+
+In a full-screen game or video the island hides, and only an agent that has a question, finishes or fails comes out.
+
+### Music, too
+
+<p align="center">
+  <img src="docs/music.png" alt="A music player with cover, progress wave and controls below the agents" width="600">
+</p>
+
+Whatever Spotify or your browser is playing shows up as a small cover. Hover to pause, skip or drag to another part of the song. Don't want it? Turn it off in the menu.
+
+### Your colors
+
+<p align="center">
+  <img src="docs/light.png" alt="The island in its light theme" width="820">
+</p>
+
+Pick one of six themes, or drag your own background and accent. Text stays readable either way.
+
+### Your other computers
+
+Agents running in T3 Code on another machine can join the same island:
+
+1. In T3 Code, go to Settings → Environments, click **Link an environment** and connect the other computer.
+2. Right-click Nagisa's tray icon, choose **顯示其他電腦** (show other computers), and approve it on the page that opens.
+
+Access is read-only and lasts 30 days, then the menu asks you to approve it again. Choose the same item once more to revoke it.
+
+## Your data
+
+Nagisa has no account and no telemetry. It reads T3 Code's own files on your PC and never writes to them.
+
+If you turn on other computers, Nagisa asks the T3 Code on this PC, which asks the others. Your T3 Connect address is used only while you approve access. The credential is encrypted with your Windows account and kept in `%APPDATA%\t3-island`, along with your settings.
+
+## For developers
+
+- `cargo test` runs the tests.
+- `cargo run --bin island-shot [scene]` draws the demo scenes to `out/*.png` without opening a window.
+- `cargo run --release --bin island-shot -- --bench [scene]` measures the time per frame. Run it before and after a visual change.
+- `tools/` holds the scripts that cut out the characters and make the icon.
+
+## Credits and license
+
+The code is [MIT](LICENSE). Its animation, island shape and drawing base come from [Daozai (小糖岛仔)](https://github.com/Renly1994/xiaotang-daozai), also [MIT](licenses/xiaotang-daozai-LICENSE.txt).
+
+**The character art is not MIT, and must not be used commercially.** It is fan art by ZipZipPipe, 上善無形 and 甶丶, collected in [ai-girls](https://github.com/shuaizenge/ai-girls). The screenshots here show it too. See [the credits](assets/chara/CREDITS.md) for each artist's terms.
+
+Nagisa is an unofficial fan project, not affiliated with T3 Code or any of the AI companies. Model names and trademarks belong to their owners.

@@ -25,7 +25,7 @@ impl Client {
     pub fn open(origin: &str, token: &str) -> Result<Self, Error> {
         let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).build();
         let mut client = Self { agent, endpoint: format!("{origin}/mcp"), token: token.to_owned(), session: None, next: 0 };
-        let info = json!({ "name": "t3-island", "version": env!("CARGO_PKG_VERSION") });
+        let info = json!({ "name": "nagisa", "version": env!("CARGO_PKG_VERSION") });
         client.request("initialize", json!({ "protocolVersion": VERSION, "capabilities": {}, "clientInfo": info }))?;
         client.post(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))?;
         Ok(client)

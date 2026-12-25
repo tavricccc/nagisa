@@ -1,4 +1,4 @@
-//! T3 Code 動態島。
+//! Nagisa。
 pub mod ambience;
 pub mod app;
 pub mod chara;

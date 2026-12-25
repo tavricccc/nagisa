@@ -57,7 +57,7 @@ struct App {
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let viewport = egui::ViewportBuilder::default()
-        .with_title("T3 Code 動態島")
+        .with_title("Nagisa")
         .with_inner_size(CANVAS)
         .with_decorations(false)
         .with_transparent(true)
@@ -66,7 +66,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .with_active(false)
         .with_resizable(false);
     let options = eframe::NativeOptions { viewport, ..Default::default() };
-    eframe::run_native("t3-island", options, Box::new(|cc| Ok(Box::new(App::new(cc)?))))?;
+    eframe::run_native("nagisa", options, Box::new(|cc| Ok(Box::new(App::new(cc)?))))?;
     Ok(())
 }
 

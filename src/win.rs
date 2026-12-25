@@ -49,7 +49,7 @@ pub fn notice(text: &str) {
 }
 
 fn message(text: &str, icon: MESSAGEBOX_STYLE) {
-    unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("T3 Code 動態島").as_ptr(), icon | MB_SETFOREGROUND) };
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("Nagisa").as_ptr(), icon | MB_SETFOREGROUND) };
 }
 
 /// 用目前的 Windows 帳號加密。

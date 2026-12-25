@@ -69,7 +69,7 @@ fn authorize(door: &str, open: impl FnOnce(&str)) -> Result<String, String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| trouble("等待回覆", &e))?;
     let back = format!("http://{}/callback", listener.local_addr().map_err(|e| trouble("等待回覆", &e))?);
 
-    let form = json!({ "client_name": "T3 Code 動態島", "redirect_uris": [back], "token_endpoint_auth_method": "none" });
+    let form = json!({ "client_name": "Nagisa", "redirect_uris": [back], "token_endpoint_auth_method": "none" });
     let register = http().post(&format!("{door}/oauth/mcp/register")).set("content-type", "application/json");
     let client = field(register.send_string(&form.to_string()), "client_id", "登記")?;
 
@@ -168,7 +168,7 @@ fn receive(mut stream: TcpStream, state: &str) -> Option<Result<String, String>>
         Some(Err(_)) => ("200 OK", "沒有取得同意，可以關掉這個分頁。"),
         None => ("404 Not Found", ""),
     };
-    let body = format!("<!doctype html><meta charset=utf-8><title>T3 Code 動態島</title><body style=\"font:18px 'Microsoft JhengHei UI',sans-serif;display:grid;place-items:center;height:90vh\">{text}");
+    let body = format!("<!doctype html><meta charset=utf-8><title>Nagisa</title><body style=\"font:18px 'Microsoft JhengHei UI',sans-serif;display:grid;place-items:center;height:90vh\">{text}");
     // 頁面沒送到也不影響授權結果。
     let _ = write!(stream, "HTTP/1.1 {status}\r\ncontent-type: text/html; charset=utf-8\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}", body.len());
     result

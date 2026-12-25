@@ -3,10 +3,10 @@
 //! 用法：island-shot [場景 …]，省略時全部輸出到 out/。
 //! 加上 `--bench` 改成量每一幀花多少時間，不輸出圖。
 use eframe::egui::{self, Color32, Pos2, Rect};
-use t3_island::demo;
-use t3_island::island::{Island, Pointer, CANVAS};
+use nagisa::demo;
+use nagisa::island::{Island, Pointer, CANVAS};
 use std::time::{Duration, Instant};
-use t3_island::upstream::{raster::Raster, theme};
+use nagisa::upstream::{raster::Raster, theme};
 
 const PPP: f32 = 2.0;
 

@@ -71,7 +71,7 @@ impl Tray {
         }));
         let image = image::load_from_memory(include_bytes!("../assets/icon.png"))?.into_rgba8();
         let (w, h) = image.dimensions();
-        let icon = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("T3 Code 動態島").with_icon(Icon::from_rgba(image.into_raw(), w, h)?).build()?;
+        let icon = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("Nagisa").with_icon(Icon::from_rgba(image.into_raw(), w, h)?).build()?;
         Ok(Self { _icon: icon, autostart, remote })
     }
 
