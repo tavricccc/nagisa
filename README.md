@@ -4,27 +4,25 @@
 
 <h1 align="center">Nagisa</h1>
 
-<p align="center"><b>Your T3 Code agents, as characters at the top of your screen.</b></p>
+<p align="center"><b>讓 T3 Code 裡的 AI，化身角色待在你的螢幕頂端。</b></p>
 
 <p align="center">
-  <a href="#get-started">Get started</a> ·
-  <a href="#what-you-get">Features</a> ·
-  <a href="#your-data">Privacy</a>
-  <br>
-  <strong>English</strong> · <a href="README.zh-TW.md">繁體中文</a>
+  <a href="#開始使用">開始使用</a> ·
+  <a href="#有什麼">功能</a> ·
+  <a href="#你的資料">隱私</a>
 </p>
 
 <p align="center">
-  <img src="docs/preview.png" alt="Nagisa opened at the top of the screen: four agents as character cards, each with its task and time" width="820">
+  <img src="docs/preview.png" alt="在螢幕頂端展開的 Nagisa：四位 AI 各有一張角色卡片，寫著任務和時間" width="820">
 </p>
 
-You hand work to a few agents, switch to something else, and then keep going back to check on them. Nagisa saves you the trip. It's a small island at the edge of your screen that shows who is working in [T3 Code](https://github.com/pingdotgg/t3code), and tells you when one of them needs you.
+把工作交給幾個 AI，轉頭去忙別的，然後又一直切回來看做完了沒。Nagisa 幫你省下這一趟：它是貼在螢幕邊緣的一座小島，讓你看到 [T3 Code](https://github.com/pingdotgg/t3code) 裡誰在工作，有人需要你時會告訴你。
 
-Every model has its own character: Claude, GPT, Gemini, DeepSeek, Grok, Kimi, Qwen and more. *Nagisa* (渚) is Japanese for the water's edge.
+每個模型都有自己的角色：Claude、GPT、Gemini、DeepSeek、Grok、Kimi、Qwen 等等。Nagisa 是日文的「渚」，意思是水邊。
 
-## Get started
+## 開始使用
 
-You need Windows 10 or 11, T3 Code, and [Rust](https://rustup.rs). There is no installer yet, so you build it yourself:
+需要 Windows 10 或 11、T3 Code 和 [Rust](https://rustup.rs)。目前還沒有安裝檔，要自己建置：
 
 ```
 git clone https://github.com/tavricccc/nagisa
@@ -33,76 +31,76 @@ cargo build --release
 target\release\nagisa.exe
 ```
 
-Start some work in T3 Code and the island appears. To see it without any, run `nagisa.exe --demo`.
+在 T3 Code 開始一件工作，島就會出現。想先看看樣子，執行 `nagisa.exe --demo`。
 
-Everything else is in the tray icon's right-click menu, including starting with Windows. The interface is in Traditional Chinese.
+其他設定都在系統匣圖示的右鍵選單裡，包括開機自動啟動。
 
-## What you get
+## 有什麼
 
-### A pill that stays out of the way
-
-<p align="center">
-  <img src="docs/pill.png" alt="Three pills: a stack of faces at work, two agents passing papers to each other, and one with a yellow ring asking a question" width="720">
-</p>
-
-Everyone at work is stacked in one small pill. It never opens by itself, and it slips away when nobody is working. When agents hand work to each other, sheets of paper fly between them.
-
-### The whole team on hover
-
-Move the mouse over it to see each agent's task and how long it has been at it. Subagents share a base with the agent that sent them. Rest on a card to read what the agent last said and its to-do list.
-
-### A nudge when you're needed
+### 平常只是一顆小膠囊
 
 <p align="center">
-  <img src="docs/ask.png" alt="An agent's card lit in yellow, with its question and four possible answers" width="820">
+  <img src="docs/pill.png" alt="三種膠囊：疊成一排的頭像、兩位 AI 互相傳紙、亮著黃圈想問你的人" width="720">
 </p>
 
-An agent with a question moves to the front with a yellow ring and stays there until you answer. Hover to read the question, click to land in that conversation in T3 Code. Finished agents get a check mark. Failed ones turn red and wait until you've looked.
+正在工作的人疊成一排，收在小小的膠囊裡。它不會自己展開，沒人工作時就整座收起來。AI 之間交接工作時，會有幾張紙在兩人之間飛過去。
 
-In a full-screen game or video the island hides, and only an agent that has a question, finishes or fails comes out.
+### 滑鼠移上去，看到整個團隊
 
-### Music, too
+每個人在做什麼、做了多久，一眼看完。子代理和派出她的主代理站在同一塊底座上。停在某張卡片上，會攤開她最近說的話和待辦清單。
+
+### 需要你的時候才叫你
 
 <p align="center">
-  <img src="docs/music.png" alt="A music player with cover, progress wave and controls below the agents" width="600">
+  <img src="docs/ask.png" alt="亮成黃色的卡片，列出 AI 的問題和四個選項" width="820">
 </p>
 
-Whatever Spotify or your browser is playing shows up as a small cover. Hover to pause, skip or drag to another part of the song. Don't want it? Turn it off in the menu.
+有問題的人會亮起黃圈、移到最前面，直到你回答。滑鼠移上去看問題，點一下就跳到 T3 Code 的那個對話。做完的人頭像打勾；失敗的人變紅，留到你看過為止。
 
-### Your colors
+玩遊戲或看影片全螢幕時，整座島會收起來，只有要問你、做完或失敗的那一位才會出現。
+
+### 也能控制音樂
 
 <p align="center">
-  <img src="docs/light.png" alt="The island in its light theme" width="820">
+  <img src="docs/music.png" alt="角色卡片下方的音樂播放器，有封面、波浪進度條和控制鍵" width="600">
 </p>
 
-Pick one of six themes, or drag your own background and accent. Text stays readable either way.
+Spotify 或瀏覽器正在播的歌，會變成膠囊上的小封面。移上去可以暫停、換歌、拖曳進度。不想看到，在選單裡關掉就好。
 
-### Your other computers
+### 換成你的顏色
 
-Agents running in T3 Code on another machine can join the same island:
+<p align="center">
+  <img src="docs/light.png" alt="淺色主題的島" width="820">
+</p>
 
-1. In T3 Code, go to Settings → Environments, click **Link an environment** and connect the other computer.
-2. Right-click Nagisa's tray icon, choose **顯示其他電腦** (show other computers), and approve it on the page that opens.
+有六套主題可選，也能自己拖出底色和主色，文字會自動保持清楚。
 
-Access is read-only and lasts 30 days, then the menu asks you to approve it again. Choose the same item once more to revoke it.
+### 其他電腦也一起顯示
 
-## Your data
+別台電腦的 T3 Code 裡正在工作的 AI，可以加入同一座島：
 
-Nagisa has no account and no telemetry. It reads T3 Code's own files on your PC and never writes to them.
+1. 在 T3 Code 的設定 → Environments 按 **Link an environment**，連結另一台電腦。
+2. 在 Nagisa 的系統匣圖示按右鍵，選「顯示其他電腦」，在打開的網頁按同意。
 
-If you turn on other computers, Nagisa asks the T3 Code on this PC, which asks the others. Your T3 Connect address is used only while you approve access. The credential is encrypted with your Windows account and kept in `%APPDATA%\t3-island`, along with your settings.
+授權只能讀取，30 天到期後選單會請你重新同意。再按一次同一個選項就會撤銷。
 
-## For developers
+## 你的資料
 
-- `cargo test` runs the tests.
-- `cargo run --bin island-shot [scene]` draws the demo scenes to `out/*.png` without opening a window.
-- `cargo run --release --bin island-shot -- --bench [scene]` measures the time per frame. Run it before and after a visual change.
-- `tools/` holds the scripts that cut out the characters and make the icon.
+Nagisa 不用帳號，也不蒐集使用資料。它讀取這台電腦上 T3 Code 自己的檔案，不會寫入。
 
-## Credits and license
+開啟「顯示其他電腦」後，Nagisa 只問這台電腦的 T3 Code，由它轉問其他電腦；只有申請授權時會經過你的 T3 Connect 網址。憑證以你的 Windows 帳號加密，和設定一起存在 `%APPDATA%\t3-island`。
 
-The code is [MIT](LICENSE). Its animation, island shape and drawing base come from [Daozai (小糖岛仔)](https://github.com/Renly1994/xiaotang-daozai), also [MIT](licenses/xiaotang-daozai-LICENSE.txt).
+## 開發
 
-**The character art is not MIT, and must not be used commercially.** It is fan art by ZipZipPipe, 上善無形 and 甶丶, collected in [ai-girls](https://github.com/shuaizenge/ai-girls). The screenshots here show it too. See [the credits](assets/chara/CREDITS.md) for each artist's terms.
+- `cargo test`：執行測試。
+- `cargo run --bin island-shot [場景]`：不開視窗，把示範場景畫成 `out/*.png`。
+- `cargo run --release --bin island-shot -- --bench [場景]`：量每一幀花多少時間，改動畫面前後各跑一次比較。
+- `tools/`：立繪去背和產生圖示的腳本。
 
-Nagisa is an unofficial fan project, not affiliated with T3 Code or any of the AI companies. Model names and trademarks belong to their owners.
+## 出處與授權
+
+程式碼採 [MIT](LICENSE)。動畫、島形與繪圖的基礎來自[小糖岛仔](https://github.com/Renly1994/xiaotang-daozai)，同樣是 [MIT](licenses/xiaotang-daozai-LICENSE.txt)。
+
+**角色立繪不是 MIT，請勿商用。** 這些同人圖出自 ZipZipPipe、上善無形與甶丶，由 [ai-girls](https://github.com/shuaizenge/ai-girls) 收錄，這裡的截圖也包含它們。各作者的條款見[立繪出處](assets/chara/CREDITS.md)。
+
+Nagisa 是非官方的同人作品，與 T3 Code 和各家 AI 公司無關。模型名稱與商標屬於其公司。

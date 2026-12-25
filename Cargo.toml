@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/tavricccc/nagisa"
-description = "Your T3 Code agents, as characters at the top of your screen"
+description = "讓 T3 Code 裡的 AI，化身角色待在你的螢幕頂端"
 default-run = "nagisa"
 
 [lib]
