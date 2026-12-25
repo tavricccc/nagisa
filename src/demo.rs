@@ -21,7 +21,7 @@ const fn scene(name: &'static str, at: &'static [f32], hover: Option<(f32, f32)>
     Scene { name, at, hover, cues }
 }
 
-pub static SCENES: [Scene; 45] = [
+pub static SCENES: [Scene; 51] = [
     scene("pill", &[1.5], None, &[(0.0, |i| i.set_snapshot(first(3)))]),
     scene("solo", &[1.5], None, &[(0.0, |i| i.set_snapshot(first(1)))]),
     scene("stack", &[2.4], None, &[(0.0, |i| i.set_snapshot(sessions()))]),
@@ -56,6 +56,12 @@ pub static SCENES: [Scene; 45] = [
     scene("peek-done", &[1.6, 2.2, 6.5], None, &[(0.0, |i| i.set_snapshot(first(1))), (1.5, |i| { i.set_snapshot(state(vec![])); i.push_event(finished(false)); })]),
     scene("peek-fail", &[2.2], None, &[(0.0, |i| i.set_theme(PRESETS[1].1)), (1.5, |i| fail(i))]),
     scene("next-song", &[1.6, 1.7, 1.8, 2.3], None, &[(0.0, |i| { i.set_snapshot(first(2)); i.set_track(Some(song())); }), (1.5, |i| i.set_track(Some(Track { title: "雨停之前".into(), artist: "小行星".into(), ..song() })))]),
+    scene("follow", &[2.2], None, &[(0.0, |i| i.set_snapshot(first(3))), (1.5, |i| { let mut s = first(3); s.agents[1].words = vec!["折扣條件核對完了，接著整理成表格。".into()]; i.set_snapshot(s); })]),
+    scene("duo", &[1.7, 2.2, 2.6, 6.6], None, &[(0.0, |i| { i.set_snapshot(team()); i.set_track(Some(song())); }), (1.5, |i| i.push_event(talk(TalkKind::Message))), (1.6, |i| i.push_event(hand(helper(), lead(), TalkKind::Message, "收到，那我先把另外兩欄補齊。")))]),
+    scene("duo-squad", &[1.75, 2.3, 2.9], None, &[(0.0, |i| i.set_snapshot(first(1))), (1.5, |i| { i.set_snapshot(first(3)); dispatch(i); })]),
+    scene("duo-collect", &[2.6, 5.8, 9.0], None, &[(0.0, |i| i.set_snapshot(first(3))), (1.5, |i| { i.set_snapshot(first(1)); collect(i); })]),
+    scene("duo-report", &[2.6], None, &[(0.0, |i| i.set_snapshot(team())), (1.5, |i| { i.set_snapshot(without(team(), "helper")); i.push_event(talk(TalkKind::Report)); })]),
+    scene("duo-setback", &[2.6], None, &[(0.0, |i| { i.set_theme(PRESETS[1].1); i.set_snapshot(team()); }), (1.5, |i| { i.set_snapshot(without(team(), "test")); i.push_event(talk(TalkKind::Setback)); })]),
     scene("turn", &[1.45, 1.6, 1.72, 1.85, 2.05, 2.5], None, &[(0.0, |i| { i.set_track(Some(song())); i.set_snapshot(team()); }), (1.5, |i| i.set_snapshot(asking()))]),
     scene("split-panel", &[1.5], Some((80.0, 8.0)), &[(0.0, |i| { i.set_snapshot(first(2)); i.set_track(Some(song())); })]),
     scene("split-cloud", &[2.0], None, &[(0.0, |i| { i.set_theme(PRESETS[1].1); i.set_snapshot(asking()); i.set_track(Some(Track { title: "一個名字非常非常長的直播節目".into(), ..song() })); })]),

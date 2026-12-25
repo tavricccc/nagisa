@@ -67,7 +67,7 @@ fn only_a_small_note_opens_by_itself() {
     for _ in 0..600 {
         run(&mut i, &mut t, 1.0 / 60.0, None);
         assert_eq!(i.view(), View::Pill);
-        assert!(i.rect().height() < peek::TALL * 1.1 && i.rect().width() < 330.0);
+        assert!(i.rect().height() < 100.0 && i.rect().width() < 370.0);
     }
     run(&mut i, &mut t, 10.0, None);
     assert!(i.rect().height() < 37.0, "說完就收回去");
@@ -129,7 +129,7 @@ fn chatter_never_piles_up() {
     for _ in 0..20 {
         i.push_event(talk());
     }
-    run(&mut i, &mut t, 11.0, None);
+    run(&mut i, &mut t, 14.0, None);
     assert!(!i.chatting());
 }
 
@@ -578,7 +578,9 @@ fn changes_are_told_one_at_a_time_and_the_big_ones_win() {
     assert_eq!(told(&i), None, "剛連上時不報");
     i.set_snapshot(state(vec![agent("a", None), agent("b", None), helper("a1", "a")]));
     run(&mut i, &mut t, 0.5, None);
-    assert_eq!(told(&i), is("b", State::Busy), "隊友開工不報");
+    assert_eq!(told(&i), is("b", State::Busy));
+    run(&mut i, &mut t, 2.5, None);
+    assert_eq!(told(&i), None, "隊友開工由派工那一幕呈現");
     // 要緊的立刻接手，後面的排隊
     i.set_snapshot(state(vec![agent("a", Some("要哪個？")), agent("b", None)]));
     i.push_event(done("c", false));
@@ -620,4 +622,62 @@ fn clicking_a_note_opens_that_conversation() {
     run(&mut i, &mut t, 1.0, None);
     let sent = i.step(t, 0.016, Pointer { at: TOP, clicked: true, ..Default::default() });
     assert_eq!(sent, vec![Action::Open(who("b", "gpt", None))]);
+}
+
+#[test]
+fn every_new_sentence_is_shown_but_work_details_are_not() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    let said = |words: &str, doing: &str| state(vec![Agent { words: vec![words.into()], doing: doing.into(), ..agent("a", None) }, agent("b", None)]);
+    let text = |i: &Island| i.peek.on().then(|| i.peek.note.as_ref().unwrap().text.clone());
+    i.set_snapshot(said("一", "修改 a.rs"));
+    run(&mut i, &mut t, 1.0, None);
+    assert_eq!(text(&i), None);
+    i.set_snapshot(said("一", "修改 b.rs"));
+    run(&mut i, &mut t, 1.0, None);
+    assert_eq!(text(&i), None, "換檔案不展開");
+    for words in ["二", "二，還在說", "三"] {
+        i.set_snapshot(said(words, "修改 b.rs"));
+        run(&mut i, &mut t, 0.5, None);
+        assert_eq!(text(&i).as_deref(), Some(words));
+    }
+    run(&mut i, &mut t, 6.0, None);
+    assert_eq!(text(&i), None);
+    i.covered = true;
+    i.set_snapshot(said("四", "修改 b.rs"));
+    run(&mut i, &mut t, 1.0, None);
+    assert_eq!(text(&i), None, "全螢幕時不說過程");
+}
+
+#[test]
+fn scenes_queue_up_and_a_question_cuts_in() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_snapshot(state(vec![agent("lead", None), helper("x", "lead"), agent("b", None)]));
+    run(&mut i, &mut t, 1.0, None);
+    i.push_event(hand("lead", "x", TalkKind::Message));
+    i.push_event(done("c", false));
+    run(&mut i, &mut t, 1.0, None);
+    assert!(i.act.is_some(), "先演傳紙");
+    // 有人要問你：打斷，說完再從頭演
+    i.set_snapshot(state(vec![agent("lead", None), helper("x", "lead"), agent("b", Some("要哪個？"))]));
+    run(&mut i, &mut t, 1.0, None);
+    assert!(i.act.is_none() && i.peek.note.as_ref().unwrap().state == State::Asking);
+    run(&mut i, &mut t, 5.0, None);
+    assert!(i.act.is_some(), "接著演完被打斷的，即使還沒回答");
+    run(&mut i, &mut t, 3.0, None);
+    assert_eq!(i.peek.note.as_ref().unwrap().state, State::Done);
+    run(&mut i, &mut t, 6.0, None);
+    assert!(!i.peek.on());
+}
+
+#[test]
+fn open_cards_never_show_the_player() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_track(song("歌", true));
+    run(&mut i, &mut t, 1.0, None);
+    i.set_track(song("歌", false));
+    i.set_snapshot(state(vec![agent("a", None)]));
+    run(&mut i, &mut t, 10.0, None);
+    assert!(!i.split(), "暫停久了，音樂不在旁邊");
+    run(&mut i, &mut t, 1.5, TOP);
+    assert_eq!((i.view(), i.rect().height().round()), (View::Panel, 228.0));
 }

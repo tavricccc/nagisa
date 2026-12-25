@@ -116,3 +116,12 @@ fn a_short_dropout_changes_nothing_and_a_long_one_clears_quietly() {
     let (agents, events) = look(&mut w, &mut t3);
     assert!(agents.is_empty() && events.is_empty());
 }
+
+#[test]
+fn waiting_for_background_work_is_shown_as_waiting() {
+    let mut waiting = thread("a", "waiting", None);
+    waiting["pendingBackgroundTasks"] = json!([{ "description": "跑完整測試", "awaited": true }]);
+    let (mut w, mut t3) = (Watcher::default(), Fake { threads: vec![waiting], ..Default::default() });
+    let a = look(&mut w, &mut t3).0.remove(0);
+    assert_eq!((a.status, a.doing.as_str()), (Status::Waiting, "等 跑完整測試"));
+}

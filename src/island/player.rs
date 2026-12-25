@@ -24,11 +24,10 @@ const LINGER: f32 = 5.0;
 /// 換歌、換封面的淡入時間
 const FADE: f32 = 0.45;
 
-// Material 3 Expressive 的尺寸：線粗、波高、波長、已播與未播之間的空隙。
+// 波浪沿用 Material 3 Expressive 的尺寸：線粗、波高、波長。
 const THICK: f32 = 4.0;
 const SWING: f32 = 3.0;
 const WAVE: f32 = 40.0;
-const SPLIT: f32 = 4.0;
 /// 一秒前進幾個波長
 const SPEED: f32 = 0.8;
 
@@ -345,28 +344,19 @@ impl Island {
         let ease = |name, on| c.ui.ctx().animate_bool_with_time(egui::Id::new(("progress", name)), on, 0.16);
         let (grab, still) = (ease("grab", hover || held), ease("still", held));
         let x = lerp(x0, x1, done);
-        // 握把出現時，兩邊各讓開一點。
-        let split = lerp(SPLIT / 2.0 + THICK / 2.0, 6.0 + THICK / 2.0, grab);
         let rest = mix(c.skin.raised, accent, 0.28);
-        if x + split < x1 {
-            stick(c, &[(x + split, cy), (x1, cy)], rest);
-            c.circle(x1, cy, THICK / 2.0, accent);
-        }
-        let end = x - split;
-        if end > x0 {
-            // 剛開始時從平的慢慢揚起來；暫停或拖著時攤平。
-            let swing = SWING * self.player.live.pos.clamp(0.0, 1.0) * (1.0 - still) * smoothstep(0.0, WAVE, end - x0);
-            let count = if swing < 0.05 { 1 } else { ((end - x0) / 1.5).ceil() as usize };
-            let line: Vec<(f32, f32)> = (0..=count)
-                .map(|i| {
-                    let px = lerp(x0, end, i as f32 / count as f32);
-                    (px, cy + swing * (((px - x0) / WAVE - self.player.phase) * TAU).sin())
-                })
-                .collect();
-            stick(c, &line, accent);
-        } else {
-            c.circle(x0, cy, THICK / 2.0, accent);
-        }
+        stick(c, &[(x, cy), (x1, cy)], rest);
+        // 剛開始時從平的慢慢揚起來，接到未播的那段之前再收平；暫停或拖著時整條攤平。
+        let swing = SWING * self.player.live.pos.clamp(0.0, 1.0) * (1.0 - still) * smoothstep(0.0, WAVE, x - x0);
+        let count = if swing < 0.05 { 1 } else { ((x - x0) / 1.5).ceil() as usize };
+        let line: Vec<(f32, f32)> = (0..=count)
+            .map(|i| {
+                let px = lerp(x0, x, i as f32 / count as f32);
+                let level = smoothstep(0.0, WAVE * 0.4, x - px);
+                (px, cy + swing * level * (((px - x0) / WAVE - self.player.phase) * TAU).sin())
+            })
+            .collect();
+        stick(c, &line, accent);
         if grab > 0.01 {
             let h = 18.0 * grab;
             c.fill(x - 2.0, cy - h / 2.0, 4.0, h, 2.0, accent);

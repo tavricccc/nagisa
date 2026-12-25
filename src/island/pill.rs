@@ -1,6 +1,7 @@
 //! 收合時的膠囊：所有人的頭像疊成一排，狀態是頭像右下角的小徽章；
-//! 代理之間有東西要給時，雙方往兩邊讓開，紙從中間飛過去，再疊回來。
+//! 代理之間有東西要給時整塊展開，雙方站到兩邊，紙從中間飛過去，再疊回來。
 use super::*;
+use crate::upstream::anim::lerp;
 use crate::upstream::paint::H;
 use crate::upstream::theme::W;
 
@@ -13,8 +14,6 @@ const HELPER: f32 = 10.0;
 pub(super) const EDGE: f32 = 7.0;
 /// 一疊最多幾顆，其餘寫成「+n」
 const STACK: usize = 5;
-/// 紙飛過的空間
-const FLIGHT: f32 = 92.0;
 const MORE_W: f32 = 20.0;
 /// 有音樂接著時，做完的結果留幾秒
 const RESULT_STAY: f32 = 8.0;
@@ -79,8 +78,7 @@ impl Island {
                 for a in &mut self.stage.actors {
                     a.seat.target = 0.0;
                 }
-                let end = self.stack(&left, EDGE, 0);
-                return self.stack(&right, end + FLIGHT, STACK);
+                return self.face_off(&left, &right) - EDGE;
             }
             self.act = None;
         }
@@ -116,10 +114,11 @@ impl Island {
             }
         }
         self.paint_heads(rest, speaker.as_deref());
-        self.paint_deliveries(rest);
+        self.paint_deliveries(&rest.faded(self.peek.pair()));
         if self.more > 0 {
             rest.centered_text(self.stack_end + 6.0, MID, &format!("+{}", self.more), 11.5, W::Semibold, c.skin.gray, H::Left);
         }
+        self.paint_caption(c);
         self.paint_note(c);
     }
 
@@ -127,16 +126,17 @@ impl Island {
     fn paint_heads(&mut self, c: &Card, skip: Option<&str>) {
         let mut order: Vec<usize> = (0..self.stage.actors.len()).collect();
         order.sort_by_key(|&i| std::cmp::Reverse(self.stage.actors[i].depth));
+        let k = self.peek.pair();
         for i in order {
             let a = &self.stage.actors[i];
-            let r = radius(a) * a.here() * a.seat.pos.clamp(0.0, 1.1);
+            let r = lerp(radius(a), self.peek.radius(&a.agent.who.id), k) * a.here() * a.seat.pos.clamp(0.0, 1.1);
             if r < 1.5 || skip == Some(a.agent.who.id.as_str()) {
                 continue;
             }
             let (who, mood, signal, x) = (a.agent.who.clone(), a.mood(), a.signal, a.slot.pos);
             let idle = a.agent.status == Status::Waiting && a.exit.is_none();
             let hop = self.act.iter().flat_map(|act| self.deliveries(act)).filter(|(_, to, _)| *to == who.id).map(|(.., age)| relay::hop(age)).fold(0.0, f32::max);
-            self.paint_head(c, &who, mood, signal, idle, (x, MID - 2.5 * hop, r));
+            self.paint_head(c, &who, mood, signal, idle, (x, lerp(MID, peek::DUO_MID, k) - (2.5 + 3.0 * k) * hop, r));
         }
     }
 
@@ -161,9 +161,10 @@ impl Island {
             let (Some(from), Some(to)) = (self.stage.find(from), self.stage.find(to)) else { continue };
             let dir = (to.slot.pos - from.slot.pos).signum();
             // 從頭像邊緣出發，落在對方頭像邊緣
-            let start = from.slot.pos + dir * (radius(from) + 5.0);
-            let end = to.slot.pos - dir * (radius(to) + 3.0);
-            relay::sheets(c, (start, MID + 4.0), (end, MID + 4.0), 9.0, 13.0, age);
+            let start = from.slot.pos + dir * (self.peek.radius(&from.agent.who.id) + 7.0);
+            let end = to.slot.pos - dir * (self.peek.radius(&to.agent.who.id) + 5.0);
+            let y = peek::DUO_MID + 5.0;
+            relay::sheets(c, (start, y), (end, y), 12.0, 17.0, age);
         }
     }
 }

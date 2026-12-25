@@ -25,6 +25,7 @@ impl Lab {
             "CREATE TABLE projection_projects(project_id TEXT PRIMARY KEY, title TEXT);
              CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT PRIMARY KEY, project_id TEXT, title TEXT, default_provider TEXT, created_at TEXT, deleted_at TEXT, payload_json TEXT);
              CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY, thread_id TEXT, ordinal INTEGER, provider TEXT, status TEXT, requested_at TEXT, payload_json TEXT);
+             CREATE TABLE orchestration_v2_projection_provider_threads(provider_thread_id TEXT PRIMARY KEY, thread_id TEXT, payload_json TEXT);
              CREATE TABLE orchestration_v2_projection_subagents(subagent_id TEXT PRIMARY KEY, thread_id TEXT, child_thread_id TEXT, provider TEXT, status TEXT, started_at TEXT, payload_json TEXT);
              CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id TEXT PRIMARY KEY, thread_id TEXT, node_id TEXT, kind TEXT, status TEXT, created_at TEXT);
              CREATE TABLE orchestration_v2_projection_turn_items(turn_item_id TEXT PRIMARY KEY, thread_id TEXT, run_id TEXT, node_id TEXT, ordinal INTEGER, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT);
@@ -40,7 +41,7 @@ impl Lab {
 
     fn thread(&self, id: &str, model: &str, parent: Option<&str>) {
         let lineage = parent.map_or("null".into(), |p| format!("{{\"parentThreadId\":\"{p}\",\"relationshipToParent\":\"subagent\"}}"));
-        let payload = format!("{{\"modelSelection\":{{\"model\":\"{model}\"}},\"lineage\":{lineage}}}");
+        let payload = format!("{{\"activeProviderThreadId\":\"pt-{id}\",\"modelSelection\":{{\"model\":\"{model}\"}},\"lineage\":{lineage}}}");
         self.db.execute("INSERT INTO orchestration_v2_projection_threads VALUES(?1,'p',?2,'codex',?3,NULL,?4)", params![id, format!("{id} 的任務"), now(), payload]).unwrap();
     }
 
@@ -67,6 +68,12 @@ impl Lab {
         let n: i64 = self.db.query_row("SELECT COUNT(*) FROM orchestration_v2_projection_turn_items", [], |r| r.get(0)).unwrap();
         self.db
             .execute("INSERT INTO orchestration_v2_projection_turn_items VALUES(?1,?2,?3,?1,?4,?5,?6,?7,?8)", params![id, thread, run, n, kind, status, now(), payload])
+            .unwrap();
+    }
+
+    fn background(&self, thread: &str, tasks: &str) {
+        self.db
+            .execute("INSERT OR REPLACE INTO orchestration_v2_projection_provider_threads VALUES(?1,?2,?3)", params![format!("pt-{thread}"), thread, format!("{{\"pendingBackgroundTasks\":{tasks}}}")])
             .unwrap();
     }
 
@@ -220,4 +227,65 @@ fn a_helper_that_failed_is_not_celebrated() {
     lab.poll();
     lab.helper("lead", "kid", "failed");
     assert!(matches!(&lab.poll().1[..], [Event::Talk { kind: TalkKind::Setback, .. }]));
+}
+
+#[test]
+fn waiting_for_background_work_stays_until_woken() {
+    let mut lab = Lab::new("background");
+    lab.thread("a", "x", None);
+    lab.run("r1", "a", "running");
+    lab.poll();
+    lab.background("a", r#"[{"description":"開發伺服器"},{"description":"跑完整測試","awaited":true}]"#);
+    lab.end("r1", "completed");
+    let (agents, events) = lab.poll();
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!((&agents[0].status, agents[0].doing.as_str()), (&Status::Waiting, "等 跑完整測試"));
+
+    // 等到了、還沒叫醒：不能誤報完成。
+    lab.background("a", "[]");
+    let (agents, events) = lab.poll();
+    assert!(events.is_empty() && agents[0].status == Status::Waiting, "{events:?}");
+
+    lab.run("r2", "a", "running");
+    let (agents, events) = lab.poll();
+    assert!(events.is_empty() && agents[0].status == Status::Working, "{events:?}");
+    lab.end("r2", "completed");
+    assert!(matches!(&lab.poll().1[..], [Event::Finished { failed: false, .. }]));
+}
+
+#[test]
+fn a_wait_nobody_wakes_ends_as_finished() {
+    let mut lab = Lab::new("unwoken");
+    lab.thread("a", "x", None);
+    lab.run("r1", "a", "completed");
+    lab.background("a", r#"[{"description":"測試","awaited":true}]"#);
+    lab.poll();
+    lab.background("a", "[]");
+    assert!(lab.poll().1.is_empty());
+    std::thread::sleep(Duration::from_millis(5100));
+    let (agents, events) = lab.poll();
+    assert!(agents.is_empty() && matches!(&events[..], [Event::Finished { .. }]), "{events:?}");
+}
+
+#[test]
+fn background_servers_do_not_count_but_sign_in_asks() {
+    let mut lab = Lab::new("signin");
+    lab.thread("a", "x", None);
+    lab.background("a", r#"[{"description":"開發伺服器"}]"#);
+    assert!(lab.poll().0.is_empty());
+    lab.background("a", r#"[{"description":"登入 GitHub","awaited":true,"needsUserAction":true}]"#);
+    let a = lab.poll().0.remove(0);
+    assert_eq!((a.status, a.question.unwrap().text.as_str()), (Status::Asking, "需要你操作：登入 GitHub"));
+}
+
+#[test]
+fn watching_a_pull_request_counts_while_checks_run() {
+    let mut lab = Lab::new("watch");
+    lab.thread("a", "x", None);
+    let set = |key: &str| format!("UPDATE orchestration_v2_projection_threads SET payload_json=json_set(payload_json,'$.pullRequests',json('[{{\"number\":12,\"{key}\":{{\"checksPending\":true}}}}]'))");
+    lab.db.execute(&set("watch"), []).unwrap();
+    assert_eq!(lab.poll().0[0].doing, "等 PR #12 的檢查");
+    lab.db.execute(&set("endedWatch"), []).unwrap();
+    lab.run("r", "a", "running");
+    assert_eq!(lab.poll().0[0].status, Status::Working);
 }

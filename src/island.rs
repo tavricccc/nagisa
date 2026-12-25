@@ -154,7 +154,7 @@ pub struct Island {
     bodies: [Body; 2],
     /// 從哪一塊展開的
     opener: Side,
-    /// 展開時兩塊是分開的，只看打開的那一邊；合在一起時什麼都看得到
+    /// 展開時只看打開的那一邊；沒有人在工作時才什麼都看得到
     only: Option<Side>,
     /// 0 = 完全收進螢幕上緣
     shown: Spring,
@@ -255,18 +255,25 @@ impl Island {
         self.snapshot = snapshot;
     }
 
-    /// 跟上一份比，誰開始工作、要問你、或得到回答繼續做。
+    /// 跟上一份比，看誰開始工作、要問你，或說了話。思考、讀寫檔案與換步驟不算。
     fn compare(&mut self, new: &Snapshot) {
         // 剛連上時大家都是「新的」，不必一個一個報
         let first = !self.snapshot.online;
+        let old: HashMap<String, (Status, Option<String>)> = self.snapshot.agents.iter().map(|a| (a.who.id.clone(), (a.status.clone(), a.words.first().cloned()))).collect();
         for a in &new.agents {
-            let old = self.snapshot.agents.iter().find(|o| o.who.id == a.who.id).map(|o| o.status.clone());
-            let (state, text) = match a.status {
-                Status::Asking if old != Some(Status::Asking) => (State::Asking, a.question.as_ref().map_or(String::new(), |q| q.text.clone())),
-                Status::Working if !first && matches!(old, None | Some(Status::Asking)) => (State::Busy, String::new()),
-                _ => continue,
-            };
-            self.announce(Note { who: a.who.clone(), state, text });
+            let old = old.get(&a.who.id);
+            let was = old.map(|o| &o.0);
+            let said = old.and_then(|o| a.words.first().filter(|w| !w.is_empty() && o.1.as_ref() != Some(w)));
+            if a.status == Status::Asking {
+                if was != Some(&Status::Asking) {
+                    self.announce(Note::new(&a.who, State::Asking, a.question.as_ref().map_or("", |q| &q.text)));
+                }
+            } else if let Some(words) = said {
+                self.announce(Note::new(&a.who, State::Busy, words));
+            } else if !first && (was == Some(&Status::Asking) || was.is_none() && a.who.parent.is_none()) {
+                // 隊友開工由派工那一幕呈現
+                self.announce(Note::new(&a.who, State::Busy, ""));
+            }
         }
     }
 
@@ -277,7 +284,7 @@ impl Island {
                 self.stage.invite(&who, self.t);
                 self.stage.bow(&who.id, failed, &text, failed);
                 if who.parent.is_none() {
-                    self.announce(Note { who: who.clone(), state: State::ended(failed), text: text.clone() });
+                    self.announce(Note::new(&who, State::ended(failed), &text));
                 }
                 self.recent.retain(|r| r.who.id != who.id);
                 self.recent.push_front(Rested { who, at: self.t, failed, text, open: Spring::new(0.0, 230.0, 0.86) });
@@ -398,7 +405,8 @@ impl Island {
             self.floor = if next == View::Panel { self.span() } else { 0.0 };
             if self.view == View::Pill {
                 self.opener = touched.unwrap_or_else(|| self.front());
-                self.only = self.split().then_some(self.opener);
+                let idle = self.stage.actors.is_empty() && self.recent.is_empty();
+                self.only = (self.opener == Side::Music || !idle).then_some(self.opener);
                 self.player.enter(self.only != Some(Side::Crew));
             }
             self.previous = self.view;
@@ -438,7 +446,7 @@ impl Island {
         match self.view {
             _ if self.concealed() => Pace::Gone,
             _ if turning || self.chatting() => Pace::Full,
-            View::Pill if !self.pill_w.settled(100.0) || !self.peek.open.settled(1.0) => Pace::Full,
+            View::Pill if !self.pill_w.settled(100.0) || self.peek.moving(self.t) => Pace::Full,
             View::Pill if self.stage.actors.is_empty() => Pace::Doze,
             View::Pill => Pace::Work,
             _ => Pace::Calm,

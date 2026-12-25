@@ -26,6 +26,7 @@ const TUCKED: Vec2 = Vec2::new(36.0, 35.5);
 const SPLIT: (f32, f32) = (170.0, 0.72);
 /// 內容淡入淡出的速度
 const SHOW: f32 = 9.0;
+const HIDE: f32 = 30.0;
 
 pub(super) struct Body {
     /// 中心離畫布中央多遠
@@ -71,7 +72,7 @@ impl Island {
     pub(super) fn front(&self) -> Side {
         if self.view != View::Pill || self.blend < 1.0 {
             self.opener
-        } else if self.body(Side::Music).out && self.peek.k() < 0.02 {
+        } else if self.body(Side::Music).out && self.peek.k().max(self.peek.pair()) < 0.02 {
             Side::Music
         } else {
             Side::Crew
@@ -161,7 +162,7 @@ impl Island {
             }
             let goal = f32::from(b.out && !(peeking && side == Side::Music));
             b.goal = goal;
-            b.here = if hidden { goal } else { approach(b.here, goal, SHOW, self.dt) };
+            b.here = if hidden { goal } else { approach(b.here, goal, if goal > b.here { SHOW } else { HIDE }, self.dt) };
             if (b.here - goal).abs() < 0.005 {
                 b.here = goal;
             }

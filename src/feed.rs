@@ -10,6 +10,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
+mod waits;
+
+pub(crate) use waits::Wait;
+
 #[allow(clippy::large_enum_variant)] // 一次只有幾筆，不值得多一層配置
 pub enum Update {
     State(Snapshot),
@@ -101,12 +105,17 @@ pub struct Feed {
     run_row: i64,
     transfer_row: i64,
     primed: bool,
+    /// 回合結束後還在等的人
+    held: HashMap<String, waits::Held>,
 }
 
 struct Seen {
     who: Persona,
     run: String,
 }
+
+/// 對話、回合、狀態、時間、提供者、模型
+type ActiveRun = (String, String, String, String, String, Option<String>);
 
 /// 一位在場者與其目前回合。
 struct Entry {
@@ -127,12 +136,13 @@ impl Feed {
             run_row: 0,
             transfer_row: 0,
             primed: false,
+            held: HashMap::new(),
         })
     }
 
     pub fn poll(&mut self) -> rusqlite::Result<Vec<Update>> {
         let version: i64 = self.db.query_row("PRAGMA data_version", [], |r| r.get(0))?;
-        if self.version == Some(version) {
+        if self.version == Some(version) && !self.held.values().any(waits::Held::expired) {
             return Ok(Vec::new());
         }
         // 同一個讀取交易內完成，畫面不會出現半新半舊的狀態。
@@ -171,15 +181,9 @@ impl Feed {
 
     // ---------- 在場的人 ----------
 
-    fn entries(&self) -> rusqlite::Result<Vec<Entry>> {
+    fn entries(&mut self) -> rusqlite::Result<Vec<Entry>> {
         let mut out: Vec<Entry> = Vec::new();
-        let mut rows = self.db.prepare_cached(&format!(
-            "SELECT thread_id, run_id, status, requested_at, provider, json_extract(payload_json,'$.modelSelection.model')
-             FROM {T}runs WHERE status IN {ACTIVE} ORDER BY requested_at"
-        ))?;
-        let runs: Vec<(String, String, String, String, String, Option<String>)> = rows
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
-            .collect::<rusqlite::Result<_>>()?;
+        let runs = self.active_runs()?;
         for (thread, run, status, at, driver, model) in runs {
             if status == "queued" && out.iter().any(|e| e.agent.who.id == thread) {
                 continue;
@@ -196,8 +200,18 @@ impl Feed {
         }
         self.add_native_helpers(&mut out)?;
         self.add_waiting_leads(&mut out)?;
+        self.add_waits(&mut out)?;
         self.add_questions(&mut out)?;
         Ok(family_order(out, |e| &e.agent.who))
+    }
+
+    fn active_runs(&self) -> rusqlite::Result<Vec<ActiveRun>> {
+        let mut rows = self.db.prepare_cached(&format!(
+            "SELECT thread_id, run_id, status, requested_at, provider, json_extract(payload_json,'$.modelSelection.model')
+             FROM {T}runs WHERE status IN {ACTIVE} ORDER BY requested_at"
+        ))?;
+        let found = rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?;
+        found.collect()
     }
 
     /// 提供者自己開的 subagent（例如 Claude 的 Agent 工具）沒有獨立回合，要另外補上。

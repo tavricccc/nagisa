@@ -3,7 +3,7 @@
 //! 平常只連本機的 T3 伺服器，由它轉問其他電腦。只有申請授權時會經過 T3 Connect 的網址，
 //! 由使用者在瀏覽器同意，範圍只有讀取。
 
-use crate::feed::{self, family_order, millis, tidy, Activity, Item, Update};
+use crate::feed::{self, family_order, millis, tidy, Activity, Item, Update, Wait};
 use crate::model::*;
 use crate::{chara::puppet::Mood, win};
 use serde_json::{json, Value};
@@ -301,7 +301,8 @@ impl Machine {
         let project = self.project(t3, thread["projectId"].as_str().unwrap_or_default())?;
         let asking = thread["waitingForInput"] == true;
         let Activity { mood, doing, words } = detail.activity;
-        Ok(Some(Agent {
+        let wait = Wait::of_tasks(&thread["pendingBackgroundTasks"]).filter(|_| thread["status"] == "waiting");
+        let mut agent = Agent {
             who,
             project,
             status: if asking { Status::Asking } else { Status::Working },
@@ -311,7 +312,11 @@ impl Machine {
             todos: detail.todos,
             words,
             question: asking.then(|| detail.question.unwrap_or(Question { text: "需要你回應".into(), options: vec![] })),
-        }))
+        };
+        if let Some(wait) = wait.filter(|_| !asking) {
+            wait.apply(&mut agent);
+        }
+        Ok(Some(agent))
     }
 
     fn project(&mut self, t3: &mut dyn Ask, id: &str) -> Result<String, Error> {

@@ -12,15 +12,15 @@ const SHEETS: usize = 4;
 const STAGGER: f32 = 0.22;
 /// 第一張紙落地的時間
 pub(super) const LAND: f32 = LIFT + FLY;
-/// 膠囊上演一段的長度；面板上還要留時間讀泡泡
-const PLAY: f32 = 2.4;
 pub(super) const CHAT_END: f32 = 4.4;
-/// 同一批派工（交件）、面板上前後兩段的間隔；膠囊上則一段演完才換下一段
+/// 同一批派工前後兩張的間隔；面板上前後兩段的間隔
 const CREW_GAP: f32 = 0.25;
 const PANEL_GAP: f32 = 0.7;
-/// 要排隊超過這麼久的就不演了，只留紀錄
+/// 面板上要排隊超過這麼久的就不演了，只留紀錄
 const BACKLOG: f32 = 7.0;
 const KEPT: usize = 60;
+/// 同一幕裡最多幾份等著演，再多就放掉較早的
+const PENDING: usize = 3;
 
 /// 給出去的一份東西。
 pub(super) struct Chat {
@@ -28,11 +28,39 @@ pub(super) struct Chat {
     pub to: Persona,
     pub kind: TalkKind,
     pub text: String,
+    /// 什麼時候開始演；還在排隊時是無限遠
     pub at: f32,
     /// 要不要演出來
     pub live: bool,
     /// 同一批派工（交件）屬於同一幕
     act: u32,
+}
+
+impl Chat {
+    /// 膠囊上演完並讀完要多久。
+    fn length(&self) -> f32 {
+        LAND + 1.6 + peek::reading(self.line())
+    }
+
+    /// 接在這份後面的，隔多久開始。
+    fn gap(&self) -> f32 {
+        // 派工是一起派出去的，其他要讓人讀完
+        if self.kind == TalkKind::Spawn { CREW_GAP } else { self.length() }
+    }
+
+    fn line(&self) -> &str {
+        if self.text.is_empty() { &self.to.title } else { &self.text }
+    }
+
+    /// 同一幕的依據：同一批派工、交件給同一人、同樣兩個人你一言我一語。
+    fn joins(&self, next: &Chat) -> bool {
+        let pair = |c: &Chat| if c.from.id < c.to.id { (c.from.id.clone(), c.to.id.clone()) } else { (c.to.id.clone(), c.from.id.clone()) };
+        match (crew_of(&self.from, &self.to, self.kind), crew_of(&next.from, &next.to, next.kind)) {
+            (Some(a), Some(b)) => a == b,
+            (None, None) => self.kind == TalkKind::Message && next.kind == TalkKind::Message && pair(self) == pair(next),
+            _ => false,
+        }
+    }
 }
 
 /// 膠囊上的一幕：誰站左邊、誰站右邊。
@@ -53,32 +81,113 @@ fn crew_of<'a>(from: &'a Persona, to: &'a Persona, kind: TalkKind) -> Option<(&'
 
 impl Island {
     pub(super) fn talk(&mut self, from: Persona, to: Persona, kind: TalkKind, text: String) {
-        let crew = crew_of(&from, &to, kind);
-        let gap = if self.view == View::Panel { PANEL_GAP } else { PLAY };
-        let (act, at) = match self.log.iter().rev().find(|c| c.live) {
-            Some(last) if crew.is_some() && crew_of(&last.from, &last.to, last.kind) == crew && self.t - last.at < LAND => (last.act, self.t.max(last.at + CREW_GAP)),
-            Some(last) => (last.act + 1, self.t.max(last.at + gap)),
-            None => (0, self.t),
-        };
-        let live = at - self.t < BACKLOG;
-        if live {
-            for who in [&from, &to] {
+        let mut chat = Chat { from, to, kind, text, at: self.t, live: true, act: 0 };
+        let mut fresh = None;
+        if self.view == View::Pill {
+            chat.live = !self.covered;
+            // 接得上的就在同一幕裡演完，不必收起來再展開
+            let last = self.log.iter().rev().find(|c| c.live && self.peek.holds(c.act) && c.joins(&chat));
+            match last {
+                Some(last) => {
+                    chat.act = last.act;
+                    chat.at = (last.at + last.gap()).max(self.t);
+                }
+                None => {
+                    chat.act = self.log.iter().map(|c| c.act).max().map_or(0, |n| n + 1);
+                    if chat.live {
+                        (chat.at, fresh) = (f32::INFINITY, Some(chat.act));
+                    }
+                }
+            }
+        } else if let Some(last) = self.log.iter().rev().find(|c| c.live && c.at.is_finite()) {
+            let together = crew_of(&chat.from, &chat.to, kind).is_some() && last.joins(&chat) && self.t - last.at < LAND;
+            chat.at = self.t.max(last.at + if together { CREW_GAP } else { PANEL_GAP });
+            chat.act = last.act + u32::from(!together);
+            chat.live = chat.at - self.t < BACKLOG;
+        }
+        if chat.live {
+            for who in [&chat.from, &chat.to] {
                 self.stage.invite(who, self.t);
             }
+        } else {
+            chat.at = self.t;
         }
         if let TalkKind::Report | TalkKind::Setback = kind {
-            self.stage.bow(&from.id, kind == TalkKind::Setback, &text, false);
+            self.stage.bow(&chat.from.id, kind == TalkKind::Setback, &chat.text, false);
         }
-        self.log.push_back(Chat { from, to, kind, text, at: if live { at } else { self.t }, live, act });
+        let act = chat.act;
+        self.log.push_back(chat);
+        if self.view == View::Pill {
+            self.thin(act);
+        }
+        if let Some(id) = fresh {
+            self.perform_act(id);
+        }
         if self.log.len() > KEPT {
             self.log.pop_front();
         }
     }
 
+    /// 說得太快時放掉較早的幾份，剩下的往前補上。
+    fn thin(&mut self, act: u32) {
+        let t = self.t;
+        let waits = |c: &Chat| c.kind != TalkKind::Spawn && c.at > t;
+        let extra = self.scene(act).filter(|c| waits(c)).count().saturating_sub(PENDING);
+        self.scene(act).filter(|c| waits(c)).take(extra).for_each(|c| (c.at, c.live) = (t, false));
+        if extra > 0 && self.peek.act() == Some(act) {
+            let mut free = t;
+            for chat in self.scene(act) {
+                if chat.at > t {
+                    chat.at = free;
+                }
+                free = free.max(chat.at + chat.gap());
+            }
+        }
+    }
+
+    fn scene(&mut self, act: u32) -> impl Iterator<Item = &mut Chat> {
+        self.log.iter_mut().filter(move |c| c.live && c.act == act)
+    }
+
+    /// 開演：排好這一幕每一份的時間。
+    pub(super) fn raise(&mut self, act: u32) {
+        let mut at = self.t;
+        for chat in self.scene(act) {
+            chat.at = at;
+            at += chat.gap();
+        }
+    }
+
+    /// 被打斷了，等一下從頭演。
+    pub(super) fn rewind(&mut self, act: u32) {
+        self.scene(act).for_each(|c| c.at = f32::INFINITY);
+    }
+
+    /// 不演了，只留紀錄。
+    pub(super) fn skip(&mut self, act: u32) {
+        let t = self.t;
+        self.scene(act).for_each(|c| (c.at, c.live) = (c.at.min(t), false));
+    }
+
+    /// 這一幕什麼時候演完。
+    pub(super) fn curtain(&self, act: u32) -> f32 {
+        self.log.iter().filter(|c| c.live && c.act == act).map(|c| c.at + c.length()).fold(f32::NEG_INFINITY, f32::max)
+    }
+
+    /// 這一幕現在底下該寫什麼。
+    pub(super) fn line_of(&self, act: u32) -> Option<String> {
+        let chats: Vec<&Chat> = self.log.iter().filter(|c| c.live && c.act == act).collect();
+        if chats.len() > 1 && chats[0].kind == TalkKind::Spawn {
+            return Some(format!("派給 {} 位", chats.len()));
+        }
+        let now = chats.iter().rev().find(|c| c.at <= self.t).or(chats.first())?;
+        Some(now.line().to_owned())
+    }
+
     /// 還在演或等著演的。
     fn running(&self) -> impl Iterator<Item = &Chat> {
-        let length = if self.view == View::Panel { CHAT_END } else { PLAY };
-        self.log.iter().filter(move |c| c.live && self.t - c.at < length)
+        let open = self.view == View::Panel;
+        self.log.iter().filter(move |c| c.live && self.t - c.at < if open { CHAT_END } else { c.length() })
     }
 
     pub(super) fn chatting(&self) -> bool {
@@ -99,12 +208,9 @@ impl Island {
         })
     }
 
-    /// 膠囊現在該演哪一幕。有人在等使用者回覆時不演，黃圈不能被蓋掉。
+    /// 膠囊現在該演的那一幕，誰站哪邊。
     pub(super) fn act_on_pill(&self) -> Option<Act> {
-        if self.stage.actors.iter().any(Actor::asking) {
-            return None;
-        }
-        let id = self.running().filter(|c| c.at <= self.t).map(|c| c.act).min()?;
+        let id = self.peek.act()?;
         let mut chats = self.log.iter().filter(|c| c.live && c.act == id).peekable();
         let first = chats.peek()?;
         let mut act = Act { left: Vec::new(), right: Vec::new(), id };
