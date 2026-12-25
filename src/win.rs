@@ -138,10 +138,16 @@ unsafe fn fills(window: HWND, area: &RECT) -> bool {
     if matches!(String::from_utf16_lossy(&name[..n]).as_str(), "WorkerW" | "Progman" | "Shell_TrayWnd" | "XamlExplorerHostIslandWindow") {
         return false;
     }
-    let mut r: RECT = std::mem::zeroed();
-    GetWindowRect(window, &mut r);
+    // 有些遊戲全螢幕時仍留著標題列的樣式，所以看內容實際占了哪裡；
+    // 一般視窗最大化時內容也可能蓋滿（工作列自動隱藏），不算全螢幕。
     let framed = GetWindowLongPtrW(window, GWL_STYLE) & WS_CAPTION as isize == WS_CAPTION as isize;
-    !framed && r.left <= area.left && r.top <= area.top && r.right >= area.right && r.bottom >= area.bottom
+    if framed && IsZoomed(window) != 0 {
+        return false;
+    }
+    let (mut r, mut corner): (RECT, POINT) = std::mem::zeroed();
+    GetClientRect(window, &mut r);
+    ClientToScreen(window, &mut corner);
+    corner.x <= area.left && corner.y <= area.top && corner.x + r.right >= area.right && corner.y + r.bottom >= area.bottom
 }
 
 /// 主螢幕每秒更新幾次；問不到時當作 60。
