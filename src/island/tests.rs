@@ -490,8 +490,11 @@ fn work_splits_off_from_the_music_and_melts_back() {
     assert!((music.center().x - CANVAS.x / 2.0).abs() < 1.0);
 
     i.set_snapshot(state(vec![agent("a", None)]));
+    run(&mut i, &mut t, 1.5, None);
+    let [music, crew] = i.areas();
+    assert!(crew.contains_rect(music) && (crew.center().x - CANVAS.x / 2.0).abs() < 1.0, "展開的在正中央，音樂先收進去");
     let mut necks = 0;
-    for _ in 0..90 {
+    for _ in 0..240 {
         run(&mut i, &mut t, 1.0 / 60.0, None);
         necks += usize::from(!i.neck().is_empty());
     }
@@ -568,7 +571,7 @@ fn whoever_just_changed_comes_first_with_their_team() {
 #[test]
 fn changes_are_told_one_at_a_time_and_the_big_ones_win() {
     let (mut i, mut t) = (Island::default(), 0.0);
-    let told = |i: &Island| Some(i.peek(Side::Crew)).filter(|p| p.on()).and_then(|p| p.note.as_ref()).map(|n| (n.who.id.clone(), n.state));
+    let told = |i: &Island| Some(&i.peek).filter(|p| p.on()).and_then(|p| p.note.as_ref()).map(|n| (n.who.id.clone(), n.state));
     let is = |id: &str, state| Some((id.to_owned(), state));
     i.set_snapshot(state(vec![agent("a", None)]));
     run(&mut i, &mut t, 0.5, None);
@@ -597,26 +600,17 @@ fn changes_are_told_one_at_a_time_and_the_big_ones_win() {
 }
 
 #[test]
-fn a_new_song_shows_itself_briefly() {
+fn a_new_song_changes_in_place() {
     let (mut i, mut t) = (Island::default(), 0.0);
     i.set_track(song("一", true));
     run(&mut i, &mut t, 1.0, None);
-    assert_eq!(i.rect().height().round(), peek::TALL);
-    run(&mut i, &mut t, 5.0, None);
-    assert_eq!(i.rect().height().round(), 36.0);
-    // 同一首的進度更新、暫停再播都不算
-    i.set_track(song("一", false));
-    run(&mut i, &mut t, 1.0, None);
-    i.set_track(song("一", true));
-    run(&mut i, &mut t, 1.0, None);
-    assert!(!i.peek(Side::Music).on());
-    // 換歌時先停一下的播放器，播了才說
-    i.set_track(song("二", false));
-    run(&mut i, &mut t, 0.5, None);
-    assert!(!i.peek(Side::Music).on());
-    i.set_track(song("二", true));
-    run(&mut i, &mut t, 0.5, None);
-    assert!(i.peek(Side::Music).on());
+    let width = i.rect().width();
+    i.set_track(song("名字長很多的下一首", true));
+    for _ in 0..60 {
+        run(&mut i, &mut t, 1.0 / 60.0, None);
+        assert!(i.rect().height() < 37.0, "不展開");
+    }
+    assert!(i.rect().width() > width + 40.0);
 }
 
 #[test]

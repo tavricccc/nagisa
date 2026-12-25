@@ -144,7 +144,7 @@ impl Skin {
 
     /// 卡片文字區的底色。
     pub fn card(&self, accent: Color32) -> Color32 {
-        mix(self.raised, accent, 0.12)
+        mix(self.raised, accent, 0.20)
     }
 
     /// 換主題時的漸變。

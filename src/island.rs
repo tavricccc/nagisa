@@ -134,7 +134,7 @@ pub struct Island {
     squeeze: Spring,
     /// 面板至少多寬：不能比展開前滑鼠碰得到的範圍窄，否則會一開一關閃個不停
     floor: f32,
-    peeks: [Peek; 2],
+    peek: Peek,
     player: Player,
     /// 膠囊上正在演的一幕
     act: Option<Act>,
@@ -195,7 +195,7 @@ impl Default for Island {
             over: (None, 0.0),
             squeeze: Spring::new(1.0, 230.0, 0.9),
             floor: 0.0,
-            peeks: Default::default(),
+            peek: Peek::default(),
             player: Player::default(),
             act: None,
             stack_end: 0.0,
@@ -329,9 +329,9 @@ impl Island {
         };
         if self.clicked && early == Some(Side::Music) {
             self.toggle_music();
-        } else if self.clicked && early == Some(Side::Crew) && self.peek(Side::Crew).k() > 0.5 {
+        } else if self.clicked && early == Some(Side::Crew) && self.peek.k() > 0.5 {
             // 點正在說話的人，直接到她的對話
-            if let Some(who) = self.peek(Side::Crew).note.as_ref().map(|n| n.who.clone()) {
+            if let Some(who) = self.peek.note.as_ref().map(|n| n.who.clone()) {
                 self.open(&who);
             }
         }
@@ -345,11 +345,11 @@ impl Island {
         self.stage.sort(self.view == View::Pill && self.blend > 0.5);
         self.step_panel();
         self.step_player();
-        self.step_peeks();
+        self.step_peek();
         self.step_pill();
         self.step_bodies();
         let music = self.player.showing(t) || self.view == View::Panel && self.player.ready();
-        if self.view != View::Pill || !self.stage.actors.is_empty() || music || self.peek(Side::Crew).on() {
+        if self.view != View::Pill || !self.stage.actors.is_empty() || music || self.peek.on() {
             self.busy_at = t;
         }
         // 有剛做完的成果才值得多留幾秒，否則直接收起來。
@@ -438,7 +438,7 @@ impl Island {
         match self.view {
             _ if self.concealed() => Pace::Gone,
             _ if turning || self.chatting() => Pace::Full,
-            View::Pill if !self.pill_w.settled(100.0) || self.peeks.iter().any(|p| !p.open.settled(1.0)) => Pace::Full,
+            View::Pill if !self.pill_w.settled(100.0) || !self.peek.open.settled(1.0) => Pace::Full,
             View::Pill if self.stage.actors.is_empty() => Pace::Doze,
             View::Pill => Pace::Work,
             _ => Pace::Calm,
@@ -457,7 +457,7 @@ impl Island {
 
     /// 正為了全螢幕讓開。滑鼠已經把面板打開時不收。
     fn veiled(&self) -> bool {
-        self.covered && self.view == View::Pill && self.studio.is_none() && !self.stage.actors.iter().any(|a| self.urgent(a)) && !self.peek(Side::Crew).on()
+        self.covered && self.view == View::Pill && self.studio.is_none() && !self.stage.actors.iter().any(|a| self.urgent(a)) && !self.peek.on()
     }
 
     /// 讓某個場景裡的演員推進動作，再交給 `draw` 畫。
@@ -579,7 +579,8 @@ impl Island {
         // 跟著膠囊一起變寬，頭像才不會先跳一格。
         let wide = if side == Side::Music { self.player.wide.pos } else { self.pill_w.pos };
         // 精簡版的內容靠左排，不跟著置中
-        let slack = (rect.width() - wide) / 2.0 * (1.0 - self.peek(side).k());
+        let k = if side == Side::Crew { self.peek.k() } else { 0.0 };
+        let slack = (rect.width() - wide) / 2.0 * (1.0 - k);
         let mut card = Card::new(ui, Pos2::new(rect.left() + slack, rect.top()), clip, self.skin).faded(opacity);
         card.live = false;
         if side == Side::Music { self.paint_chip(&card) } else { self.paint_pill(&card) }

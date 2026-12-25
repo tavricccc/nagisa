@@ -50,7 +50,7 @@ impl Island {
             self.stage.actors.iter_mut().for_each(|a| a.seat.snap(0.0));
         }
         let width = self.arrange();
-        let crew = self.peek(Side::Crew).on() || self.latest().is_some() || self.stage.actors.iter().any(|a| a.presence.target > 0.0);
+        let crew = self.peek.on() || self.latest().is_some() || self.stage.actors.iter().any(|a| a.presence.target > 0.0);
         self.part(self.player.showing(self.t), crew);
         self.pill_w.target = width + EDGE;
         self.pill_w.step(self.dt);
@@ -104,8 +104,8 @@ impl Island {
 
     pub(super) fn paint_pill(&mut self, c: &Card) {
         // 精簡版展開時，其他人先退場，說話的那位另外畫
-        let rest = &c.faded(1.0 - 2.5 * self.peek(Side::Crew).k());
-        let speaker = self.peek(Side::Crew).note.as_ref().filter(|_| self.peek(Side::Crew).k() > 0.01).map(|n| n.who.id.clone());
+        let rest = &c.faded(1.0 - 2.5 * self.peek.k());
+        let speaker = self.peek.note.as_ref().filter(|_| self.peek.k() > 0.01).map(|n| n.who.id.clone());
         if self.stage.actors.is_empty() {
             match self.latest().map(|r| (r.who.clone(), r.failed)) {
                 Some((who, _)) if speaker.as_ref() == Some(&who.id) => {}

@@ -57,16 +57,28 @@ pub struct Library {
 }
 
 const IMAGE_H: f32 = 1200.0;
+/// 模糊版在快取裡的編號、縮到幾成、模糊幾個像素（縮小之後的）
+const SOFT: u32 = 0;
+const SOFT_SCALE: f32 = 0.12;
+const SOFT_BLUR: f32 = 1.8;
 
 impl Library {
     fn get(&mut self, ctx: &egui::Context, figure: &'static Figure, scale: f32) -> Option<Sheet> {
         // 每 1/20 一級，避免相近尺寸各存一張。
-        let step = (scale * 20.0).ceil().clamp(2.0, 20.0) as u32;
+        self.load(ctx, figure, (scale * 20.0).ceil().clamp(2.0, 20.0) as u32)
+    }
+
+    /// 模糊的版本，墊在文字後面用。
+    fn soft(&mut self, ctx: &egui::Context, figure: &'static Figure) -> Option<Sheet> {
+        self.load(ctx, figure, SOFT)
+    }
+
+    fn load(&mut self, ctx: &egui::Context, figure: &'static Figure, step: u32) -> Option<Sheet> {
         let slot = self.slots.entry((figure.key, step)).or_insert_with(|| {
             let (tx, rx) = channel();
             let ctx = ctx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(shrink(figure, step as f32 / 20.0));
+                let _ = tx.send(shrink(figure, step));
                 ctx.request_repaint();
             });
             Slot::Baking(rx)
@@ -84,7 +96,8 @@ impl Library {
     }
 }
 
-fn shrink(figure: &Figure, k: f32) -> ColorImage {
+fn shrink(figure: &Figure, step: u32) -> ColorImage {
+    let k = if step == SOFT { SOFT_SCALE } else { step as f32 / 20.0 };
     let source = image::load_from_memory(figure.image).expect("立繪資源有效");
     let (w, h) = ((source.width() as f32 * k).round() as u32, (IMAGE_H * k).round() as u32);
     // 先預乘再縮小，邊緣才不會帶出背景色。
@@ -93,7 +106,10 @@ fn shrink(figure: &Figure, k: f32) -> ColorImage {
         let a = p.0[3];
         p.0 = [p.0[0] * a, p.0[1] * a, p.0[2] * a, a];
     }
-    let small = image::imageops::resize(&px, w, h, image::imageops::FilterType::CatmullRom);
+    let mut small = image::imageops::resize(&px, w, h, image::imageops::FilterType::CatmullRom);
+    if step == SOFT {
+        small = image::imageops::blur(&small, SOFT_BLUR);
+    }
     let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     let pixels = small.pixels().map(|p| Color32::from_rgba_premultiplied(q(p.0[0]), q(p.0[1]), q(p.0[2]), q(p.0[3]))).collect();
     ColorImage { size: [w as usize, h as usize], pixels }
@@ -177,6 +193,8 @@ pub struct Stand {
     pub mask: Mask,
     /// 往右淡出的範圍（起, 迄），避免手或道具蓋到旁邊的文字
     pub fade: Option<(f32, f32)>,
+    /// 往下由清楚變模糊的範圍（起, 迄），之後慢慢淡掉
+    pub melt: (f32, f32),
 }
 
 /// 一位登場的角色。
@@ -285,8 +303,26 @@ impl Puppet {
 
     /// 畫出立繪；超出 `stand.mask` 的部分不畫。
     pub fn draw(&self, painter: &egui::Painter, library: &mut Library, stand: Stand) {
-        let Stand { face, scale, bake, tint, mask, fade } = stand;
+        let Stand { face, scale, bake, tint, fade, melt, .. } = stand;
         let Some(sheet) = library.get(painter.ctx(), self.figure, bake * painter.ctx().pixels_per_point()) else { return };
+        let across = |p: Pos2| fade.map_or(1.0, |(a, b)| 1.0 - smoothstep(a, b, p.x));
+        let (from, to) = melt;
+        // 模糊的墊在底下，清楚的疊上去往下淡出
+        if let Some(soft) = library.soft(painter.ctx(), self.figure) {
+            self.lay(painter, &soft, stand, |p| tint.gamma_multiply(across(p) * smoothstep(from - 6.0, from + 6.0, p.y)));
+        }
+        self.lay(painter, &sheet, stand, |p| tint.gamma_multiply(across(p) * (1.0 - smoothstep(from, to, p.y))));
+        let (at, size, angle) = self.clip();
+        if self.variant > 0 && size > 0.0 {
+            let v = self.warp(at, sheet.width) - self.figure.face;
+            let at = face + Vec2::new(v.x * self.side(), v.y) * scale;
+            charm::draw(painter, at, size * scale, (angle + self.tilt.pos) * self.side(), self.variant, self.accent);
+        }
+    }
+
+    /// 把一張貼圖照目前的姿勢鋪上去，`color` 決定每個位置多濃。
+    fn lay(&self, painter: &egui::Painter, sheet: &Sheet, stand: Stand, color: impl Fn(Pos2) -> Color32) {
+        let Stand { face, scale, mask, .. } = stand;
         // 裁切線以下的網格不必產生。
         let bottom = (self.figure.face.y + (mask.rect.bottom() - face.y) / scale + 80.0).clamp(self.figure.chin + 60.0, IMAGE_H);
         let xs = lines(0.0, sheet.width, 34.0, self.figure.eyes.iter().map(|e| (e.x, e.w * 1.6, 7.0)));
@@ -302,8 +338,7 @@ impl Puppet {
                 let x = col.x;
                 let v = bend.at(&row, col) - self.figure.face;
                 let pos = face + Vec2::new(v.x * self.side(), v.y) * scale;
-                let color = fade.map_or(tint, |(a, b)| tint.gamma_multiply(1.0 - smoothstep(a, b, pos.x)));
-                mesh.vertices.push(egui::epaint::Vertex { pos, uv: Pos2::new(x / sheet.width, y / IMAGE_H), color });
+                mesh.vertices.push(egui::epaint::Vertex { pos, uv: Pos2::new(x / sheet.width, y / IMAGE_H), color: color(pos) });
             }
         }
         let n = xs.len() as u32;
@@ -315,12 +350,6 @@ impl Puppet {
             }
         }
         painter.add(egui::Shape::mesh(mask.apply(&mesh)));
-        let (at, size, angle) = self.clip();
-        if self.variant > 0 && size > 0.0 {
-            let v = self.warp(at, sheet.width) - self.figure.face;
-            let at = face + Vec2::new(v.x * self.side(), v.y) * scale;
-            charm::draw(painter, at, size * scale, (angle + self.tilt.pos) * self.side(), self.variant, self.accent);
-        }
     }
 
     /// 圓形頭像，裁成半徑 `radius` 的圓。

@@ -281,24 +281,29 @@ impl Island {
         let (top, bottom) = (y + PEEK, y + h);
         let foot = bottom - FOOT;
         let plain = mix(c.skin.card(accent), c.skin.text, lift);
-        // 上半是她站的地方，下半與右邊放字；頭可以探出卡片上緣。
+        // 整張卡一個底色；頭可以探出卡片上緣。
         c.fill(x, top, w, h - PEEK, 16.0, plain);
-        let r = |k: f32| (16.0 * c.s * k) as u8;
-        let corners = egui::CornerRadius { nw: r(1.0), ne: r(1.0 - tile.open.min(1.0)), sw: 0, se: 0 };
-        c.painter.rect_filled(c.rect(x, top, card, foot - top), corners, mix(mix(c.skin.raised, accent, 0.30), c.skin.text, lift));
 
         // 帽子、耳朵高的角色臉要放低一點，頭頂才不會被島的上緣切掉。
         let scale = if tile.helper { 0.31 } else { 0.36 };
         let reach = (tile.look.figure.face.y * scale).min(66.0);
         let face = c.pos(x + card / 2.0, y + reach.max(46.0) + 4.0);
-        let stage = Mask { rect: Rect::from_min_max(c.pos(x, y), c.pos(x + card, foot)), radius: 0.0 };
-        let stand = Stand { face, scale: scale * c.s, bake: 0.36, tint: Color32::WHITE, mask: stage, fade: None };
+        let mask = Mask { rect: c.rect(x, y, card.min(w), h), radius: 16.0 * c.s };
+        // 攤開時右側淡出，頭髮和裙襬才不會壓到旁邊的字。
+        let fade = (tile.open > 0.02).then(|| (c.pos(x + card - 22.0, 0.0).x, c.pos(x + card, 0.0).x));
+        let melt = (c.pos(0.0, foot - 26.0).y, c.pos(0.0, foot + 8.0).y);
+        let stand = Stand { face, scale: scale * c.s, bake: 0.36, tint: Color32::WHITE, mask, fade, melt };
         let mood = match self.partner(&tile.who.id) {
             Some((true, age)) if age < 2.6 => Mood::Talk,
             Some((false, age)) if (LAND..2.6).contains(&age) => Mood::Listen,
             _ => tile.mood,
         };
         self.act(&tile.who, View::Panel, mood, face, |p, lib| p.draw(&c.painter, lib, stand));
+        // 一層薄薄的霧蓋在模糊的地方，字才讀得清楚
+        let mist = mix(plain, Color32::WHITE, 0.06);
+        let stops = [(foot - 24.0, 0.0), (foot + 6.0, 0.72), (bottom, 0.86)].map(|(y, k)| (c.pos(0.0, y).y, alpha(mist, k)));
+        let veil = crate::mask::gradient(c.pos(x, 0.0).x, c.pos(x + w, 0.0).x, &stops);
+        c.painter.add(egui::Shape::mesh(Mask { rect: c.rect(x, y, w, h), radius: 16.0 * c.s }.apply(&veil)));
         tile.signal.paint(c, (x + card - 16.0, foot - 16.0), 8.0, plain, t);
 
         let inner = card - 24.0;
@@ -307,7 +312,7 @@ impl Island {
             c.centered_text(left, foot + 16.0 + i as f32 * 16.0, line, 12.0, W::Semibold, c.skin.text, H::Left);
         }
         let line_y = bottom - 14.0;
-        let quiet = legible(c.skin.gray, plain);
+        let quiet = legible(c.skin.body, mist);
         // 縮窄時時間先讓位給動作；攤開後仍看得到。
         let clock = if inner > 88.0 && !tile.clock.is_empty() {
             c.centered_text(x + card - 12.0, line_y, &tile.clock, 11.0, W::Regular, quiet, H::Right);
@@ -317,7 +322,7 @@ impl Island {
         };
         let doing = match tile.signal.now {
             State::Quiet | State::Busy => quiet,
-            state => legible(state.color(&c.skin), plain),
+            state => legible(state.color(&c.skin), mist),
         };
         let k = ease_in_out((t - tile.changed) / 0.36);
         for (text, color, show, dy) in [(&tile.before, quiet, 1.0 - 1.6 * k, -8.0 * k), (&tile.doing, doing, 1.6 * k - 0.6, 8.0 * (1.0 - k))] {

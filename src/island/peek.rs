@@ -1,4 +1,4 @@
-//! 自動展開的精簡版：有人狀態變了、或換了歌，那一塊長大一點說兩行，幾秒後自己收回去。
+//! 自動展開的精簡版：有人狀態變了，AI 那一塊長大一點說兩行，幾秒後自己收回去。
 use super::*;
 use crate::upstream::anim::{ease_out_cubic, lerp};
 use crate::upstream::paint::H;
@@ -6,7 +6,7 @@ use crate::upstream::theme::W;
 use pill::{AVATAR, EDGE, MID};
 use status::{Signal, State};
 
-/// 精簡版的高度、邊距、頭像（封面）的邊長、字離圖多遠
+/// 精簡版的高度、邊距、頭像的直徑、字離圖多遠
 pub(super) const TALL: f32 = 56.0;
 pub(super) const PAD: f32 = 10.0;
 pub(super) const PICTURE: f32 = 36.0;
@@ -18,7 +18,6 @@ const TITLE: f32 = 13.0;
 const DETAIL: f32 = 11.5;
 /// 長大與縮回的手感
 const GROW: (f32, f32) = (230.0, 0.78);
-const SONG: f32 = 3.2;
 /// 同時很多人有變化時，最多排幾則
 const WAITING: usize = 3;
 
@@ -48,7 +47,7 @@ pub(super) struct Peek {
     since: f32,
     /// 要多寬：先估計，畫過之後是實際量到的
     wide: f32,
-    /// 正在說（或正在收起）的那件事；音樂不用，直接看目前的歌
+    /// 正在說（或正在收起）的那件事
     pub note: Option<Note>,
     queue: VecDeque<Note>,
 }
@@ -101,14 +100,10 @@ impl Peek {
         let turn = ease_out_cubic((t - self.since) / 0.3);
         let c = &c.faded(smoothstep(0.35, 1.0, self.k()) * turn).shifted(0.0, 5.0 * (1.0 - turn));
         let room = WIDEST - TEXT - END;
-        let lone = word.is_empty() && detail.is_empty();
         let title = c.fit(title, TITLE, W::Semibold, room);
-        c.centered_text(TEXT, if lone { TALL / 2.0 } else { 19.5 }, &title, TITLE, W::Semibold, c.skin.text, H::Left);
-        let mut x = TEXT;
-        if !word.is_empty() {
-            c.centered_text(x, 37.0, word, DETAIL, W::Semibold, color, H::Left);
-            x += c.text_w(word, DETAIL, W::Semibold) + 7.0;
-        }
+        c.centered_text(TEXT, 19.5, &title, TITLE, W::Semibold, c.skin.text, H::Left);
+        c.centered_text(TEXT, 37.0, word, DETAIL, W::Semibold, color, H::Left);
+        let x = TEXT + c.text_w(word, DETAIL, W::Semibold) + 7.0;
         let detail = c.fit(detail, DETAIL, W::Regular, TEXT + room - x);
         c.centered_text(x, 37.0, &detail, DETAIL, W::Regular, c.skin.gray, H::Left);
         let k = c.s;
@@ -118,17 +113,6 @@ impl Peek {
 }
 
 impl Island {
-    pub(super) fn peek(&self, side: Side) -> &Peek {
-        &self.peeks[side as usize]
-    }
-
-    /// 換歌了。
-    pub(super) fn announce_song(&mut self) {
-        if self.view == View::Pill && !self.covered {
-            self.peeks[Side::Music as usize].show(self.t, SONG);
-        }
-    }
-
     /// 有人狀態變了。全螢幕時只說要緊的；面板開著就不必說。
     pub(super) fn announce(&mut self, note: Note) {
         let minor = note.state == State::Busy;
@@ -136,7 +120,7 @@ impl Island {
             return;
         }
         let t = self.t;
-        let peek = &mut self.peeks[Side::Crew as usize];
+        let peek = &mut self.peek;
         // 同一個人只說最新的
         peek.queue.retain(|n| n.who.id != note.who.id);
         let same = peek.note.as_ref().is_some_and(|n| n.who.id == note.who.id);
@@ -154,26 +138,21 @@ impl Island {
         }
     }
 
-    pub(super) fn step_peeks(&mut self) {
-        let was = self.peeks.each_ref().map(Peek::on);
-        for peek in &mut self.peeks {
-            if self.view != View::Pill {
-                peek.drop_all();
-            }
-            peek.step(self.t, self.dt);
+    pub(super) fn step_peek(&mut self) {
+        let was = self.peek.on();
+        if self.view != View::Pill {
+            self.peek.drop_all();
         }
-        if !self.player.showing(self.t) {
-            self.peeks[Side::Music as usize].drop_all();
-        }
-        if self.view == View::Pill && was != self.peeks.each_ref().map(Peek::on) {
+        self.peek.step(self.t, self.dt);
+        if self.view == View::Pill && was != self.peek.on() {
             self.tune(GROW, GROW);
         }
     }
 
     /// 說話的人：從膠囊上的位置長大，換到左邊。
     pub(super) fn paint_note(&mut self, c: &Card) {
-        let k = self.peek(Side::Crew).k();
-        let Some(note) = self.peek(Side::Crew).note.as_ref().filter(|_| k > 0.01) else { return };
+        let k = self.peek.k();
+        let Some(note) = self.peek.note.as_ref().filter(|_| k > 0.01) else { return };
         let (who, state, text) = (note.who.clone(), note.state, note.text.clone());
         let seat = self.stage.find(&who.id).filter(|a| a.seat.target > 0.0);
         let (x, r) = seat.map_or((EDGE + AVATAR, AVATAR), |a| (a.slot.pos, pill::radius(a)));
@@ -183,6 +162,6 @@ impl Island {
         let mood = seat.map_or(Mood::Listen, Actor::mood);
         self.paint_head(c, &who, mood, signal, false, at);
         let color = state.color(&c.skin);
-        self.peeks[Side::Crew as usize].paint_lines(c, &who.title, (state.word(), color), &text, self.t);
+        self.peek.paint_lines(c, &who.title, (state.word(), color), &text, self.t);
     }
 }

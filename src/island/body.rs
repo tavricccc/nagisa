@@ -1,4 +1,5 @@
 //! 島的身體：音樂在左、AI 在右，各是一塊。只有一邊有事時，另一塊縮在它底下，看起來就是一座島；
+//! AI 那塊展開說話時，音樂也先縮進去，展開的留在正中央。
 //! 兩邊都有事時從底下滑出來，中間拉出一段脖子再斷開，像水滴分成兩滴。
 use super::*;
 use crate::upstream::anim::lerp;
@@ -35,11 +36,12 @@ pub(super) struct Body {
     pub out: bool,
     /// 膠囊內容露出來的程度
     pub here: f32,
+    goal: f32,
 }
 
 impl Body {
     pub fn new(out: bool) -> Self {
-        Self { x: Spring::new(0.0, CLOSE.0, CLOSE.1), w: Spring::new(90.0, CLOSE.0, CLOSE.1), h: Spring::new(34.0, CLOSE.0, CLOSE.1), out, here: f32::from(out) }
+        Self { x: Spring::new(0.0, CLOSE.0, CLOSE.1), w: Spring::new(90.0, CLOSE.0, CLOSE.1), h: Spring::new(34.0, CLOSE.0, CLOSE.1), out, here: f32::from(out), goal: f32::from(out) }
     }
 
     fn springs(&mut self) -> [&mut Spring; 3] {
@@ -51,7 +53,7 @@ impl Body {
     }
 
     pub fn settled(&self) -> bool {
-        [&self.x, &self.w, &self.h].iter().all(|s| s.settled(100.0)) && self.here == f32::from(self.out)
+        [&self.x, &self.w, &self.h].iter().all(|s| s.settled(100.0)) && self.here == self.goal
     }
 }
 
@@ -69,7 +71,7 @@ impl Island {
     pub(super) fn front(&self) -> Side {
         if self.view != View::Pill || self.blend < 1.0 {
             self.opener
-        } else if self.body(Side::Music).out {
+        } else if self.body(Side::Music).out && self.peek.k() < 0.02 {
             Side::Music
         } else {
             Side::Crew
@@ -91,7 +93,7 @@ impl Island {
     /// 滑鼠碰到哪一塊。展開之後只算展開的那一塊。
     pub(super) fn touched(&self, at: Pos2) -> Option<Side> {
         let front = self.front();
-        let sides = [Some(front), Some(front.other()).filter(|s| self.view == View::Pill && self.body(*s).out)];
+        let sides = [Some(front), Some(front.other()).filter(|s| self.view == View::Pill && self.body(*s).out && !self.peek.on())];
         sides.into_iter().flatten().find(|s| self.body_rect(*s).expand2(Vec2::new(4.0, 3.0)).contains(at))
     }
 
@@ -127,12 +129,12 @@ impl Island {
     }
 
     pub(super) fn step_bodies(&mut self) {
-        let sizes = [self.chip_size(), self.pill_size()];
-        let sizes = Side::BOTH.map(|s| if self.peek(s).on() { self.peek(s).size() } else { sizes[s as usize] });
+        let sizes = [self.chip_size(), if self.peek.on() { self.peek.size() } else { self.pill_size() }];
         let size = |s: Side| sizes[s as usize];
-        let split = self.split();
+        let peeking = self.peek.on();
+        let split = self.split() && !peeking;
         let (front, open) = match self.view {
-            View::Pill => (if self.body(Side::Music).out { Side::Music } else { Side::Crew }, None),
+            View::Pill => (if self.body(Side::Music).out && !peeking { Side::Music } else { Side::Crew }, None),
             View::Panel => (self.opener, Some(self.panel_size(true))),
             View::Studio => (self.opener, Some(studio::STUDIO)),
         };
@@ -153,11 +155,12 @@ impl Island {
         self.bodies[front as usize].aim(front_at.0, front_at.1);
         self.bodies[back as usize].aim(back_at.0, back_at.1);
         let hidden = self.concealed();
-        for b in &mut self.bodies {
+        for (b, side) in self.bodies.iter_mut().zip(Side::BOTH) {
             for s in b.springs() {
                 if hidden { s.snap(s.target) } else { s.step(self.dt) }
             }
-            let goal = f32::from(b.out);
+            let goal = f32::from(b.out && !(peeking && side == Side::Music));
+            b.goal = goal;
             b.here = if hidden { goal } else { approach(b.here, goal, SHOW, self.dt) };
             if (b.here - goal).abs() < 0.005 {
                 b.here = goal;
