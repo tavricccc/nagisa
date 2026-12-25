@@ -192,7 +192,7 @@ impl Island {
         // 底下有音樂時多一列，也至少要那麼寬。
         let room = if goal { self.player.room.target } else { self.player.room.pos.max(0.0) };
         let least = self.floor.max(lerp(PANEL_MIN, player::ROW_W, room));
-        if self.stage.actors.is_empty() && self.recent.is_empty() {
+        if self.only == Some(Side::Music) || self.stage.actors.is_empty() && self.recent.is_empty() {
             return Vec2::new(least, lerp(64.0, PAD * 2.0 + player::ROW_H, room));
         }
         let w = (self.row_width(goal) + PAD * 2.0).clamp(least, PANEL_MAX);
@@ -200,7 +200,7 @@ impl Island {
     }
 
     pub(super) fn paint_panel(&mut self, c: &Card) {
-        let tiles = self.tiles();
+        let tiles = if self.only == Some(Side::Music) { Vec::new() } else { self.tiles() };
         let size = self.panel_size(false);
         self.spots.clear();
         if tiles.is_empty() {

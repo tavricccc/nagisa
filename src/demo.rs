@@ -21,7 +21,7 @@ const fn scene(name: &'static str, at: &'static [f32], hover: Option<(f32, f32)>
     Scene { name, at, hover, cues }
 }
 
-pub static SCENES: [Scene; 36] = [
+pub static SCENES: [Scene; 41] = [
     scene("pill", &[1.5], None, &[(0.0, |i| i.set_snapshot(first(3)))]),
     scene("solo", &[1.5], None, &[(0.0, |i| i.set_snapshot(first(1)))]),
     scene("stack", &[2.4], None, &[(0.0, |i| i.set_snapshot(sessions()))]),
@@ -41,7 +41,7 @@ pub static SCENES: [Scene; 36] = [
     scene("panel-crowd", &[3.0], Some((40.0, 110.0)), &[(0.0, |i| i.set_snapshot(crowd()))]),
     scene("panel-chat", &[2.6, 2.9, 3.2, 4.0], Some((0.0, 6.0)), &[(0.0, |i| i.set_snapshot(team())), (1.8, |i| i.push_event(talk(TalkKind::Message)))]),
     scene("panel-leave", &[2.8, 4.2], Some((0.0, 6.0)), &[(0.0, |i| i.set_snapshot(team())), (1.8, |i| { i.set_snapshot(without(team(), "helper")); i.push_event(talk(TalkKind::Report)); })]),
-    scene("done", &[0.4, 1.2, 4.5], None, &[(0.0, |i| { i.set_snapshot(sessions()); i.set_snapshot(without(sessions(), "s2")); i.push_event(Event::Finished { who: sessions().agents[3].who.clone(), text: "修好了。".into(), failed: false }); })]),
+    scene("done", &[1.4, 1.75, 2.2, 5.5], None, &[(0.0, |i| i.set_snapshot(sessions())), (1.0, |i| { i.set_snapshot(without(sessions(), "s2")); i.push_event(Event::Finished { who: sessions().agents[3].who.clone(), text: "修好了。".into(), failed: false }); })]),
     scene("fail", &[1.6, 6.0], None, &[(0.0, |i| fail(i))]),
     scene("fail-panel", &[3.0], Some((-240.0, 110.0)), &[(0.0, |i| fail(i))]),
     scene("ask", &[1.8], None, &[(0.0, |i| i.set_snapshot(asking()))]),
@@ -51,11 +51,16 @@ pub static SCENES: [Scene; 36] = [
     scene("squad-report", &[1.0, 1.4], None, &[(0.0, |i| { i.set_snapshot(crowd()); i.set_snapshot(sessions_only()); collect(i); })]),
     scene("music", &[1.5], None, &[(0.0, |i| i.set_track(Some(song())))]),
     scene("music-stack", &[2.4], None, &[(0.0, |i| { i.set_snapshot(sessions()); i.set_track(Some(song())); })]),
+    scene("split", &[1.52, 1.58, 1.64, 1.7, 1.8, 2.4], None, &[(0.0, |i| { i.set_snapshot(state(vec![])); i.set_track(Some(song())); }), (1.5, |i| i.set_snapshot(first(2)))]),
+    scene("turn", &[1.45, 1.6, 1.72, 1.85, 2.05, 2.5], None, &[(0.0, |i| { i.set_track(Some(song())); i.set_snapshot(team()); }), (1.5, |i| i.set_snapshot(asking()))]),
+    scene("split-panel", &[1.5], Some((80.0, 8.0)), &[(0.0, |i| { i.set_snapshot(first(2)); i.set_track(Some(song())); })]),
+    scene("split-cloud", &[2.0], None, &[(0.0, |i| { i.set_theme(PRESETS[1].1); i.set_snapshot(asking()); i.set_track(Some(Track { title: "一個名字非常非常長的直播節目".into(), ..song() })); })]),
+    scene("turn-panel", &[4.0], Some((60.0, 8.0)), &[(0.0, |i| i.set_snapshot(asking()))]),
     scene("music-panel", &[0.7, 2.0], Some((0.0, 8.0)), &[(0.0, |i| i.set_track(Some(song())))]),
     scene("music-seek", &[2.0], Some((40.0, 68.0)), &[(0.0, |i| i.set_track(Some(song())))]),
     scene("music-paused", &[3.0], Some((0.0, 8.0)), &[(0.0, |i| i.set_track(Some(song()))), (1.0, |i| i.set_track(Some(Track { playing: false, ..song() })))]),
     scene("music-plain", &[2.0], Some((0.0, 8.0)), &[(0.0, |i| { i.set_theme(PRESETS[1].1); i.set_track(Some(Track { cover: None, length: 0.0, next: false, title: "一個名字非常非常長、長到一行根本放不下的直播節目".into(), ..song() })); })]),
-    scene("music-team", &[2.6], Some((0.0, 8.0)), &[(0.0, |i| { i.set_snapshot(team()); i.set_track(Some(song())); })]),
+    scene("music-team", &[2.6], Some((-80.0, 8.0)), &[(0.0, |i| { i.set_snapshot(team()); i.set_track(Some(song())); })]),
     scene("music-solo", &[2.6], Some((0.0, 8.0)), &[(0.0, |i| { i.set_theme(PRESETS[1].1); i.set_snapshot(first(1)); i.set_track(Some(song())); })]),
     scene("handoff", &[1.2, 3.5], None, &[(0.0, |i| { i.set_snapshot(state(vec![agent(who("new", "審查登入流程", "kimi-k3", None), Mood::Think, 1, (0, &[]), (BUSY, &[]))])); i.push_event(talk(TalkKind::Handoff)); })]),
 ];

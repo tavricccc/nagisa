@@ -44,6 +44,23 @@ pub(super) struct Actor {
     /// 上次完成一個待辦的時間
     pub ticked: f32,
     pub exit: Option<Exit>,
+    /// 上次有要緊變化的時間：開始工作、要問你、做完或失敗
+    pub turned: f32,
+    /// 排隊的位置，越小越前面
+    pub place: Place,
+}
+
+/// 排隊的依據：先看要不要你處理，再看誰剛有變化。
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Place {
+    rank: u8,
+    turned: f32,
+}
+
+impl Place {
+    pub fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.rank.cmp(&other.rank).then(other.turned.total_cmp(&self.turned))
+    }
 }
 
 impl Actor {
@@ -63,7 +80,16 @@ impl Actor {
             before: String::new(),
             ticked: f32::NEG_INFINITY,
             exit: None,
+            turned: t,
+            place: Place { rank: 2, turned: t },
         }
+    }
+
+    /// 現在該排在哪裡。
+    fn standing(&self) -> Place {
+        let rank = if self.asking() { 0 } else if self.failed() { 1 } else { 2 };
+        let ended = self.exit.filter(|e| e.failed.is_some()).map_or(f32::NEG_INFINITY, |e| e.at);
+        Place { rank, turned: self.turned.max(ended) }
     }
 
     fn update(&mut self, agent: Agent, t: f32) {
@@ -76,6 +102,10 @@ impl Actor {
             self.ticked = t;
         }
         self.focus.target = now as f32;
+        // 只是停下來等別人不算，不必為此往前擠。
+        if agent.status != self.agent.status && agent.status != Status::Waiting {
+            self.turned = t;
+        }
         self.agent = agent;
         self.exit = None;
     }
@@ -169,6 +199,23 @@ impl Stage {
         }
     }
 
+    /// 剛有變化的排前面；整組人跟著一起走，主導者仍帶頭。`fresh` 為假時沿用原本的順序。
+    pub fn sort(&mut self, fresh: bool) {
+        if fresh {
+            self.actors.iter_mut().for_each(|a| a.place = a.standing());
+        }
+        let first = |team: &[Actor]| team.iter().map(|a| a.place).min_by(Place::cmp).expect("每一組至少一人");
+        let mut teams: Vec<Vec<Actor>> = Vec::new();
+        for actor in std::mem::take(&mut self.actors) {
+            match teams.last_mut() {
+                Some(team) if actor.helper => team.push(actor),
+                _ => teams.push(vec![actor]),
+            }
+        }
+        teams.sort_by(|a, b| first(a).cmp(&first(b)));
+        self.actors = teams.into_iter().flatten().collect();
+    }
+
     pub fn find(&self, id: &str) -> Option<&Actor> {
         self.actors.iter().find(|a| a.agent.who.id == id)
     }
@@ -192,6 +239,8 @@ impl Stage {
         let lead = who.parent.as_ref().and_then(|p| self.actors.iter().position(|a| a.agent.who.id == *p));
         let mut guest = Actor::new(agent, t);
         guest.exit = Some(Exit { at: t, failed: None, held: false });
+        guest.turned = f32::NEG_INFINITY;
+        guest.place = guest.standing();
         guest.helper = lead.is_some();
         guest.level = lead.map_or(0, |i| self.actors[i].level + 1);
         self.actors.insert(lead.map_or(self.actors.len(), |i| i + 1), guest);
@@ -236,7 +285,7 @@ impl Stage {
     /// 還有動畫沒跑完，需要每一幀都畫。
     pub fn moving(&self, t: f32) -> bool {
         self.actors.iter().any(|a| {
-            a.exit.is_some_and(|e| t - e.at < LINGER) || t - a.changed < 0.8 || t - a.ticked < 1.0 || [&a.presence, &a.open, &a.focus, &a.seat].iter().any(|s| !s.settled(1.0)) || !a.slot.settled(20.0)
+            a.exit.is_some_and(|e| t - e.at < LINGER) || t - a.changed.max(a.turned) < 0.8 || t - a.ticked < 1.0 || [&a.presence, &a.open, &a.focus, &a.seat].iter().any(|s| !s.settled(1.0)) || !a.slot.settled(20.0)
         })
     }
 

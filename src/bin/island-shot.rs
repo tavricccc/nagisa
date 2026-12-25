@@ -40,7 +40,7 @@ fn play(scene: &demo::Scene, last: f32, mut each: impl FnMut(f32, &egui::Context
             cue(&mut island);
         }
         // 先碰到膠囊讓它展開，再移到指定位置。
-        let at = at.map(|p| if t < 0.4 { Pos2::new(CANVAS.x / 2.0, 8.0) } else { p });
+        let at = at.map(|p| if t < 0.4 { Pos2::new(p.x.clamp(CANVAS.x / 2.0 - 90.0, CANVAS.x / 2.0 + 90.0), 8.0) } else { p });
         let began = Instant::now();
         island.step(t, 1.0 / 60.0, Pointer { at, ..Default::default() });
         let stepped = began.elapsed();

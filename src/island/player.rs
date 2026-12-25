@@ -1,4 +1,4 @@
-//! 音樂：膠囊上一顆小封面，面板底下一整列播放器。進度條是 Material 3 Expressive 的波浪。
+//! 音樂：收合時一張小封面與歌名，面板底下一整列播放器。進度條是 Material 3 Expressive 的波浪。
 use super::*;
 use crate::skin::legible;
 use crate::upstream::anim::{ease_in_out, lerp};
@@ -10,10 +10,16 @@ use std::f32::consts::TAU;
 /// 面板上那一列：高度，以及只有音樂時的寬度
 pub(super) const ROW_H: f32 = 64.0;
 pub(super) const ROW_W: f32 = 400.0;
-/// 膠囊上的小封面、旁邊跳動的三條，與兩者的總寬
-const DISC: f32 = 13.0;
-const BARS: f32 = 13.0;
-const CHIP_W: f32 = DISC * 2.0 + 7.0 + BARS + 3.0;
+/// 收合時的小封面：邊長、圓角、離邊緣多遠，以及旁邊的歌名
+const THUMB: f32 = 24.0;
+const THUMB_R: f32 = 7.0;
+const INSET: f32 = 7.0;
+const TITLE_GAP: f32 = 8.0;
+const TITLE_END: f32 = 13.0;
+const TITLE: f32 = 12.0;
+/// 歌名最寬多少；放不下的尾端淡出
+const TITLE_MAX: f32 = 104.0;
+const TITLE_FADE: f32 = 22.0;
 /// 暫停之後在膠囊上再留幾秒，方便馬上按回來
 const LINGER: f32 = 5.0;
 /// 換歌、換封面的淡入時間
@@ -76,9 +82,10 @@ pub(super) struct Player {
     live: Spring,
     /// 波浪走到哪裡（幾個波長）
     phase: f32,
-    /// 膠囊上露面的程度與位置
-    seat: Spring,
-    slot: Spring,
+    /// 歌名的寬度：先估計，畫過一次之後是實際量到的
+    title_w: f32,
+    /// 收合時的寬度
+    pub wide: Spring,
     /// 面板上那一列打開的程度
     pub room: Spring,
     /// 正拖著進度條，拖到哪裡（0..1）
@@ -99,8 +106,8 @@ impl Default for Player {
             heard: f32::NEG_INFINITY,
             live: Spring::new(0.0, 160.0, 0.9),
             phase: 0.0,
-            seat: Spring::new(0.0, 260.0, 0.95),
-            slot: Spring::new(0.0, 190.0, 0.82),
+            title_w: 0.0,
+            wide: Spring::new(90.0, CLOSE.0, CLOSE.1),
             room: Spring::new(0.0, 290.0, 0.9),
             grip: None,
         }
@@ -130,21 +137,18 @@ impl Player {
         self.art.tint
     }
 
-    /// 在膠囊的 `x` 坐下，回傳右緣。
-    pub fn sit(&mut self, x: f32) -> f32 {
-        if self.seat.pos < 0.01 {
-            self.slot.snap(x);
-        }
-        (self.slot.target, self.seat.target) = (x, 1.0);
-        x + CHIP_W
+    /// 那之後還放過音樂。
+    pub fn heard_since(&self, t: f32) -> bool {
+        self.heard > t
     }
 
-    pub fn leave(&mut self) {
-        self.seat.target = 0.0;
+    /// 面板正要打開，`wanted` 是這次要不要有播放器；直接就位，不從上次的樣子慢慢變。
+    pub fn enter(&mut self, wanted: bool) {
+        self.room.snap(f32::from(self.here && wanted));
     }
 
     pub fn moving(&self, t: f32) -> bool {
-        self.held() || t - self.changed.max(self.art_at) < FADE || [&self.live, &self.seat, &self.room].iter().any(|s| !s.settled(1.0)) || !self.slot.settled(20.0)
+        self.held() || t - self.changed.max(self.art_at) < FADE || [&self.live, &self.room].iter().any(|s| !s.settled(1.0)) || !self.wide.settled(100.0)
     }
 }
 
@@ -163,6 +167,7 @@ impl Island {
         if !old.as_ref().is_some_and(|o| o.same_song(&track)) {
             p.before = old.as_ref().map(|o| (o.title.clone(), o.artist.clone())).unwrap_or_default();
             (p.changed, p.grip) = (self.t, None);
+            p.title_w = guess(&track.title).min(TITLE_MAX);
         }
         if old.is_none_or(|o| o.cover != track.cover || track.cover.is_none() && !o.same_song(&track)) {
             p.old_art = std::mem::replace(&mut p.art, Art::new(&track));
@@ -178,8 +183,13 @@ impl Island {
             p.heard = self.t;
         }
         p.live.target = f32::from(playing);
-        p.room.target = f32::from(p.here);
-        for s in [&mut p.live, &mut p.seat, &mut p.slot, &mut p.room] {
+        if !p.here && self.only == Some(Side::Music) {
+            // 音樂沒了，這一塊改看 AI。
+            self.only = None;
+        }
+        p.room.target = f32::from(p.here && self.only != Some(Side::Crew));
+        p.wide.target = INSET + THUMB + if p.title_w > 0.0 { TITLE_GAP + p.title_w + TITLE_END } else { INSET };
+        for s in [&mut p.live, &mut p.wide, &mut p.room] {
             s.step(self.dt);
         }
         // 波高與速度一起降，停下來時不會突然定格。
@@ -209,20 +219,28 @@ impl Island {
 
     // ---------- 膠囊 ----------
 
-    pub(super) fn paint_chip(&mut self, c: &Card, mid: f32) {
-        let seat = self.player.seat.pos.clamp(0.0, 1.0);
-        if seat < 0.02 {
-            return;
-        }
-        let x = self.player.slot.pos;
-        let c = &c.faded(seat).scaled(x + DISC, mid, 0.7 + 0.3 * seat);
-        self.paint_cover(c, x, mid - DISC, DISC * 2.0, DISC);
-        let color = self.player_accent(c.skin.base);
-        let live = self.player.live.pos.clamp(0.0, 1.0);
-        for (i, (speed, shift)) in [(5.3, 0.0), (7.1, 1.9), (6.1, 4.0)].into_iter().enumerate() {
-            let beat = 0.5 + 0.5 * (self.t * speed + shift).sin();
-            let h = 3.0 + live * (2.0 + 8.0 * beat);
-            c.fill(x + DISC * 2.0 + 7.0 + i as f32 * 5.0, mid - h / 2.0, 3.0, h, 1.5, color);
+    pub(super) fn chip_size(&self) -> Vec2 {
+        Vec2::new(self.player.wide.target, pill::PILL_H)
+    }
+
+    pub(super) fn paint_chip(&mut self, c: &Card) {
+        let Some(track) = self.player.track.clone() else { return };
+        // 暫停時整塊退後
+        let c = &c.faded(0.5 + 0.5 * self.player.live.pos.clamp(0.0, 1.0));
+        self.paint_cover(c, INSET, pill::MID - THUMB / 2.0, THUMB, THUMB_R);
+        let left = INSET + THUMB + TITLE_GAP;
+        self.player.title_w = if track.title.is_empty() { 0.0 } else { c.text_w(&track.title, TITLE, W::Semibold).min(TITLE_MAX) };
+        // 換歌：舊的往上淡出，新的從下面進來
+        let k = ease_in_out((self.t - self.player.changed) / FADE);
+        let line = c.clipped(left, 0.0, TITLE_MAX, pill::PILL_H);
+        for (title, show, dy) in [(&self.player.before.0, 1.0 - 1.6 * k, -9.0 * k), (&track.title, 1.6 * k - 0.6, 9.0 * (1.0 - k))] {
+            if show > 0.0 && !title.is_empty() {
+                line.faded(show).centered_text(left, pill::MID + dy, title, TITLE, W::Semibold, c.skin.text, H::Left);
+                if c.text_w(title, TITLE, W::Semibold) > TITLE_MAX {
+                    let base = c.skin.base;
+                    line.hgrad(left + TITLE_MAX - TITLE_FADE, 6.0, TITLE_FADE + 1.0, pill::PILL_H - 12.0, 0.0, alpha(base, 0.0), base);
+                }
+            }
         }
     }
 
@@ -294,6 +312,13 @@ impl Island {
         self.clicked = false;
     }
 
+    /// 還沒展開時直接點音樂那一塊。
+    pub(super) fn toggle_music(&mut self) {
+        if self.player.here && self.player.track.as_ref().is_some_and(|t| t.toggle) {
+            self.command(Control::Toggle);
+        }
+    }
+
     /// 按鈕：滑過有底色、按著縮小。回傳這一刻有沒有被按下。
     fn button(&self, c: &Card, id: &str, (x, cy, side): (f32, f32, f32), able: bool, icon: impl FnOnce(&Card)) -> bool {
         let y = cy - side / 2.0;
@@ -355,6 +380,11 @@ impl Island {
             c.fill(x - 2.0, cy - h / 2.0, 4.0, h, 2.0, accent);
         }
     }
+}
+
+/// 還沒有字型可量時估計歌名多寬。
+fn guess(title: &str) -> f32 {
+    title.chars().map(|ch| if ch.is_ascii() { 6.6 } else { 12.2 }).sum()
 }
 
 /// 兩端圓頭的線。

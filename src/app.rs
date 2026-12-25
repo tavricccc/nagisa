@@ -244,10 +244,9 @@ impl eframe::App for App {
         let actions = island.step(self.clock, dt.min(0.1), pointer);
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| island.paint(ui));
 
-        let r = island.rect();
         let px = |v: f32| (v * ppp).round() as i32;
-        let hit = if island.concealed() { (0, 0, 0, 0) } else { (px(r.left()), px(r.top()), px(r.right()), px(r.bottom())) };
-        self.shell.set_layout(Layout { size: physical(CANVAS, ctx), island: hit });
+        let islands = island.areas().map(|r| (px(r.left()), px(r.top()), px(r.right()), px(r.bottom())));
+        self.shell.set_layout(Layout { size: physical(CANVAS, ctx), islands });
         let pace = island.pace();
         self.shell.set_busy(pace == Pace::Full);
         // 剛啟動時視窗還沒真的露面，等它穩定再關。
@@ -283,7 +282,7 @@ fn interval(pace: Pace, hz: u32, drowsy: bool) -> Duration {
         }
         Pace::Calm => 33,
         Pace::Work if drowsy => 80,
-        Pace::Work => 40,
+        Pace::Work => 33,
         Pace::Doze if drowsy => 250,
         Pace::Doze => 100,
         Pace::Gone => 1000,

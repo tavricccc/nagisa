@@ -84,17 +84,17 @@ fn a_question_comes_first_and_stays_until_answered() {
     let (mut i, mut t) = (Island::default(), 0.0);
     i.set_snapshot(state(vec![agent("a", None), agent("b", None)]));
     run(&mut i, &mut t, 1.0, None);
-    assert_eq!(i.status().0, BUSY);
+    assert_eq!(i.status().word(), BUSY);
     let front = |i: &Island| i.stage.actors.iter().min_by(|a, b| a.slot.pos.total_cmp(&b.slot.pos)).unwrap().agent.who.id.clone();
     assert_eq!(front(&i), "a");
     i.set_snapshot(state(vec![agent("a", None), agent("b", Some("要哪個？"))]));
     // 有人在等回覆時，傳話不搶畫面
     i.push_event(talk());
     run(&mut i, &mut t, 60.0, None);
-    assert_eq!((front(&i).as_str(), i.status().0, i.act.is_none()), ("b", "想問你", true));
+    assert_eq!((front(&i).as_str(), i.status().word(), i.act.is_none()), ("b", "想問你", true));
     i.set_snapshot(state(vec![agent("a", None), agent("b", None)]));
     run(&mut i, &mut t, 1.0, None);
-    assert_eq!((front(&i).as_str(), i.status().0), ("a", BUSY));
+    assert_eq!((front(&i).as_str(), i.status().word()), ("b", BUSY), "剛有變化的留在最前面");
 }
 
 #[test]
@@ -365,7 +365,7 @@ fn music_brings_the_island_out_and_a_pause_puts_it_away() {
     assert!(i.concealed(), "一開始就停著的不打擾人");
     i.set_track(song("歌", true));
     run(&mut i, &mut t, 60.0, None);
-    assert_eq!((i.concealed(), i.view(), i.pace()), (false, View::Pill, Pace::Work));
+    assert_eq!((i.concealed(), i.view(), i.pace()), (false, View::Pill, Pace::Doze), "只有歌名時幾乎不必重畫");
     i.set_track(song("歌", false));
     run(&mut i, &mut t, 3.0, None);
     assert!(!i.concealed(), "還來得及按回來");
@@ -382,10 +382,10 @@ fn a_result_does_not_stay_for_the_whole_song() {
     i.set_snapshot(state(vec![]));
     i.push_event(done("a", false));
     run(&mut i, &mut t, 5.0, None);
-    assert_eq!(i.status().0, "完成了");
+    assert_eq!(i.status().word(), "完成了");
     run(&mut i, &mut t, 10.0, None);
-    assert_eq!(i.status().0, "");
-    assert!(!i.concealed() && i.rect().width() < 70.0, "只剩封面");
+    assert_eq!(i.status().word(), "");
+    assert!(!i.concealed() && !i.body(Side::Crew).out, "只剩音樂");
 }
 
 #[test]
@@ -449,7 +449,7 @@ fn fullscreen_hides_everything_but_what_needs_you() {
     // 有人要問你：只出現她，直到回答
     i.set_snapshot(state(vec![agent("a", Some("要哪個？")), agent("b", None), agent("c", None)]));
     run(&mut i, &mut t, 30.0, None);
-    assert_eq!((i.concealed(), i.status().0, seated(&i)), (false, "想問你", vec!["a".to_owned()]));
+    assert_eq!((i.concealed(), i.status().word(), seated(&i)), (false, "想問你", vec!["a".to_owned()]));
     i.set_snapshot(state(vec![agent("a", None), agent("b", None), agent("c", None)]));
     run(&mut i, &mut t, 2.0, None);
     assert!(i.concealed());
@@ -459,7 +459,7 @@ fn fullscreen_hides_everything_but_what_needs_you() {
         i.set_snapshot(state(left));
         i.push_event(done(id, failed));
         run(&mut i, &mut t, 1.5, None);
-        assert_eq!((i.concealed(), i.status().0, seated(&i)), (false, word, vec![id.to_owned()]));
+        assert_eq!((i.concealed(), i.status().word(), seated(&i)), (false, word, vec![id.to_owned()]));
         run(&mut i, &mut t, 8.0, None);
         assert!(i.concealed());
     }
@@ -467,5 +467,95 @@ fn fullscreen_hides_everything_but_what_needs_you() {
     i.covered = false;
     run(&mut i, &mut t, 2.0, None);
     assert!(!i.concealed() && i.player.showing(t));
-    assert_eq!(seated(&i), ["a", "c"]);
+    assert_eq!(seated(&i), ["c", "a"], "失敗的人排前面");
+}
+
+fn aim(i: &Island, side: Side) -> Option<Pos2> {
+    Some(Pos2::new(i.body_rect(side).center().x, 8.0))
+}
+
+#[test]
+fn work_splits_off_from_the_music_and_melts_back() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_snapshot(state(vec![]));
+    i.set_track(song("歌", true));
+    run(&mut i, &mut t, 2.0, None);
+    let [music, crew] = i.areas();
+    assert!(!i.split() && music.contains_rect(crew), "只有音樂時看起來是一塊");
+    assert!((music.center().x - CANVAS.x / 2.0).abs() < 1.0);
+
+    i.set_snapshot(state(vec![agent("a", None)]));
+    let mut necks = 0;
+    for _ in 0..90 {
+        run(&mut i, &mut t, 1.0 / 60.0, None);
+        necks += usize::from(!i.neck().is_empty());
+    }
+    let [music, crew] = i.areas();
+    assert!(necks > 3 && i.neck().is_empty(), "先黏著再斷開");
+    assert!((crew.left() - music.right() - 14.0).abs() < 1.0, "音樂在左、AI 在右");
+    assert!((music.left() + crew.right() - CANVAS.x).abs() < 1.0, "兩塊一起置中");
+    assert!(i.touched(Pos2::new(music.right() + 7.0, 8.0)).is_none(), "空隙不擋滑鼠");
+
+    i.set_snapshot(state(vec![]));
+    run(&mut i, &mut t, 2.0, None);
+    let [music, crew] = i.areas();
+    assert!(!i.split() && music.contains_rect(crew));
+}
+
+#[test]
+fn each_half_opens_its_own_content() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_snapshot(state(vec![agent("a", None)]));
+    i.set_track(song("歌", true));
+    run(&mut i, &mut t, 2.0, None);
+    let at = aim(&i, Side::Music);
+    for _ in 0..90 {
+        run(&mut i, &mut t, 1.0 / 60.0, at);
+    }
+    assert_eq!((i.view(), i.rect().size().round()), (View::Panel, Vec2::new(player::ROW_W, 92.0)));
+    run(&mut i, &mut t, 2.0, None);
+    let at = aim(&i, Side::Crew);
+    run(&mut i, &mut t, 1.5, at);
+    assert_eq!((i.view(), i.rect().height().round()), (View::Panel, 228.0));
+    run(&mut i, &mut t, 2.0, None);
+    assert!(i.split() && i.view() == View::Pill);
+}
+
+#[test]
+fn a_quick_click_on_the_song_pauses_it() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_snapshot(state(vec![agent("a", None)]));
+    i.set_track(song("歌", true));
+    run(&mut i, &mut t, 2.0, None);
+    let click = |at| Pointer { at, clicked: true, ..Default::default() };
+    let at = aim(&i, Side::Crew);
+    assert!(i.step(t, 0.016, click(at)).is_empty(), "點 AI 那邊不影響音樂");
+    run(&mut i, &mut t, 1.0, None);
+    let at = aim(&i, Side::Music);
+    assert_eq!(i.step(t, 0.016, click(at)), vec![Action::Music(Control::Toggle)]);
+    assert!(!i.player.playing());
+}
+
+#[test]
+fn whoever_just_changed_comes_first_with_their_team() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    let order = |i: &Island| i.stage.actors.iter().map(|a| a.agent.who.id.clone()).collect::<Vec<_>>();
+    let all = |b: Option<&str>, c1: Agent| state(vec![agent("a", None), agent("b", b), agent("c", None), c1]);
+    i.set_snapshot(all(None, helper("c1", "c")));
+    run(&mut i, &mut t, 1.0, None);
+    assert_eq!(order(&i), ["a", "b", "c", "c1"], "一起開始的照原本順序");
+    // 換步驟不算，不然會一直跳
+    i.set_snapshot(all(None, Agent { doing: "別的事".into(), ..helper("c1", "c") }));
+    run(&mut i, &mut t, 1.0, None);
+    assert_eq!(order(&i), ["a", "b", "c", "c1"]);
+    i.set_snapshot(all(None, Agent { status: Status::Asking, ..helper("c1", "c") }));
+    run(&mut i, &mut t, 1.0, None);
+    assert_eq!(order(&i), ["c", "c1", "a", "b"], "整組一起往前，主導者仍帶頭");
+    // 展開著時不動，收起來才重排
+    run(&mut i, &mut t, 1.0, TOP);
+    i.set_snapshot(all(Some("要哪個？"), helper("c1", "c")));
+    run(&mut i, &mut t, 1.0, TOP);
+    assert_eq!(order(&i), ["c", "c1", "a", "b"]);
+    run(&mut i, &mut t, 1.0, None);
+    assert_eq!(order(&i), ["b", "c", "c1", "a"]);
 }

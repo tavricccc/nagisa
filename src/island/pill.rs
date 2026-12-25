@@ -2,13 +2,14 @@
 //! 代理之間有東西要給時，雙方往兩邊讓開，紙從中間飛過去，再疊回來。
 use super::*;
 use crate::upstream::anim::{ease_in_out, ease_out_cubic};
-use crate::upstream::paint::{alpha, check, H};
+use crate::skin::legible;
+use crate::upstream::paint::{alpha, H};
 use crate::upstream::theme::W;
 use std::f32::consts::{PI, TAU};
 
-const PILL_H: f32 = 36.0;
+pub(super) const PILL_H: f32 = 36.0;
 /// 頭像的中線
-const MID: f32 = PILL_H / 2.0 - 1.0;
+pub(super) const MID: f32 = PILL_H / 2.0 - 1.0;
 const AVATAR: f32 = 13.0;
 const HELPER: f32 = 10.0;
 /// 頭像離膠囊邊緣的距離
@@ -20,24 +21,8 @@ const FLIGHT: f32 = 92.0;
 const MORE_W: f32 = 20.0;
 /// 有音樂接著時，做完的結果留幾秒
 const RESULT_STAY: f32 = 8.0;
-
-/// 膠囊上的一行字，換行時舊的往上、新的從下面進來。
-#[derive(Default)]
-pub(super) struct Line {
-    now: &'static str,
-    before: &'static str,
-    pub at: f32,
-    color: Color32,
-}
-
-fn result(failed: bool) -> &'static str {
-    if failed { "沒有做成" } else { "完成了" }
-}
-
-/// 中文字寬固定，不需要字型就能算。
-fn text_width(text: &str) -> f32 {
-    text.chars().count() as f32 * 12.2
-}
+/// 還有人在忙時，剛結束的消息說幾秒
+const FRESH: f32 = 2.6;
 
 fn radius(a: &Actor) -> f32 {
     if a.helper { HELPER } else { AVATAR }
@@ -70,30 +55,20 @@ impl Island {
             self.stage.actors.iter_mut().for_each(|a| a.seat.snap(0.0));
         }
         let mut width = self.arrange();
-        let (text, color) = self.status();
-        self.line.color = color;
-        if text != self.line.now {
-            self.line.before = std::mem::replace(&mut self.line.now, text);
-            self.line.at = self.t;
+        let state = self.status();
+        self.signal.set(state, self.t);
+        if state != State::Quiet {
+            width += 10.0 + self.signal.width() + 3.0;
         }
-        if !text.is_empty() {
-            width += 10.0 + text_width(text) + 9.0;
-        }
-        if self.player.showing(self.t) {
-            // 沒有別人在場時從最左邊開始
-            let alone = self.latest().is_none() && self.stage.actors.iter().all(|a| a.presence.target == 0.0);
-            let x = if alone { EDGE } else { width + if text.is_empty() { 10.0 } else { 3.0 } };
-            width = self.player.sit(x);
-        } else {
-            self.player.leave();
-        }
+        let crew = self.latest().is_some() || self.stage.actors.iter().any(|a| a.presence.target > 0.0);
+        self.part(self.player.showing(self.t), crew);
         self.pill_w.target = width + EDGE;
         self.pill_w.step(self.dt);
     }
 
-    /// 膠囊上還要交代的上一個結果；有音樂時只多留幾秒，不會陪著整首歌。
+    /// 膠囊上還要交代的上一個結果；放過音樂就只多留幾秒，不會陪著整首歌。
     fn latest(&self) -> Option<&Rested> {
-        self.recent.front().filter(|r| self.t - r.at < RESULT_STAY || !self.player.showing(self.t))
+        self.recent.front().filter(|r| self.t - r.at < RESULT_STAY || !self.player.heard_since(r.at))
     }
 
     /// 決定每顆頭像的位置，回傳內容的右緣。
@@ -119,13 +94,9 @@ impl Island {
             }
             self.act = None;
         }
-        // 要你處理的人站最前面。
+        // 要你處理的人站最前面，其餘剛有變化的在前。
         let mut order = here;
-        order.sort_by_key(|&i| match &self.stage.actors[i] {
-            a if a.asking() => 0,
-            a if a.failed() => 1,
-            _ => 2,
-        });
+        order.sort_by(|&a, &b| self.stage.actors[a].place.cmp(&self.stage.actors[b].place));
         self.more = order.len().saturating_sub(STACK);
         let end = self.stack(&order, EDGE, 0);
         self.stack_end = end;
@@ -137,21 +108,24 @@ impl Island {
         }
     }
 
-    /// 旁邊那句話。做什麼一律不寫，只說還在忙、要找你，或結束了。
-    pub(super) fn status(&self) -> (&'static str, Color32) {
-        let skin = &self.skin;
+    /// 旁邊那個詞。做什麼一律不寫，只說還在忙、要找你，或結束了。
+    pub(super) fn status(&self) -> State {
         let actors = &self.stage.actors;
-        let ended = |failed| (result(failed), if failed { skin.red } else { skin.green });
+        // 自己開的對話剛結束：就算還有人在忙也先說一聲。
+        let fresh = |a: &&Actor| a.agent.who.parent.is_none() && self.t - a.exit.map_or(f32::NEG_INFINITY, |e| e.at) < FRESH;
+        let ended = actors.iter().filter(fresh).filter_map(|a| a.exit?.failed).max();
         if self.act.is_some() {
-            ("", skin.body)
+            State::Quiet
         } else if actors.iter().any(Actor::asking) {
-            ("想問你", skin.yellow)
+            State::Asking
+        } else if let Some(failed) = ended {
+            State::ended(failed)
         } else if !self.covered && actors.iter().any(|a| a.exit.is_none()) {
-            (BUSY, skin.body)
+            State::Busy
         } else if actors.iter().any(Actor::failed) {
-            ended(true)
+            State::Failed
         } else {
-            self.latest().map_or(("", skin.body), |r| ended(r.failed))
+            self.latest().map_or(State::Quiet, |r| State::ended(r.failed))
         }
     }
 
@@ -160,14 +134,11 @@ impl Island {
     }
 
     pub(super) fn paint_pill(&mut self, c: &Card) {
-        self.paint_chip(c, MID);
         let mut end = self.stack_end;
         if self.stage.actors.is_empty() {
             if self.latest().is_none() {
                 // 一直沒有人工作，而使用者又選擇不隱藏。
-                if !self.player.showing(self.t) {
-                    c.circle(self.pill_w.pos / 2.0, MID, 3.0, c.skin.dim);
-                }
+                c.circle(self.pill_w.pos / 2.0, MID, 3.0, c.skin.dim);
                 return;
             }
             self.paint_result(c);
@@ -179,14 +150,11 @@ impl Island {
             c.centered_text(end + 6.0, MID, &format!("+{}", self.more), 11.5, W::Semibold, c.skin.gray, H::Left);
             end += MORE_W;
         }
-        let line = &self.line;
-        // 頭像要滑過來時，字得先讓開。
-        let k = ease_in_out((self.t - line.at) / if line.now.is_empty() { 0.12 } else { 0.36 });
-        for (text, fade, dy) in [(line.before, 1.0 - k * 1.6, -9.0 * k), (line.now, k * 1.6 - 0.6, 9.0 * (1.0 - k))] {
-            if fade > 0.0 && !text.is_empty() {
-                c.faded(fade).centered_text(end + 10.0, MID + dy, text, 12.0, W::Semibold, line.color, H::Left);
-            }
-        }
+        let accent = match self.stage.actors.iter().min_by(|a, b| a.place.cmp(&b.place)).map(|a| a.agent.who.clone()) {
+            Some(who) => legible(self.stage.look(&who).accent, c.skin.base),
+            None => c.skin.body,
+        };
+        self.signal.paint(c, end + 10.0, self.pill_w.pos - EDGE - 3.0, MID, accent, self.t);
     }
 
     /// 由後往前畫，前面的人蓋住後面的人。
@@ -195,7 +163,7 @@ impl Island {
         order.sort_by_key(|&i| std::cmp::Reverse(self.stage.actors[i].depth));
         for i in order {
             let a = &self.stage.actors[i];
-            let r = radius(a) * a.here() * a.seat.pos.clamp(0.0, 1.1);
+            let r = radius(a) * a.here() * a.seat.pos.clamp(0.0, 1.1) * status::bounce(self.t - a.turned);
             if r < 1.5 {
                 continue;
             }
@@ -219,17 +187,17 @@ impl Island {
         });
         match (exit, &agent.status) {
             (Some(Exit { at, failed: Some(failed), .. }), _) => {
-                let k = ease_out_cubic((t - at) / 0.5);
-                let color = if failed { theme::RED } else { theme::GREEN };
-                c.arc(x, y, ring, -PI / 2.0, -PI / 2.0 + TAU * k, 2.0, color);
-                c.circle(x, y, r, Color32::from_black_alpha((130.0 * k) as u8));
-                if failed {
-                    c.centered_text(x, y, "!", 14.0, W::Bold, color, H::Center);
-                } else {
-                    check(c, x, y, r * 1.1, (t - at - 0.2) / 0.4, 2.2, Color32::WHITE);
+                let age = t - at;
+                let state = State::ended(failed);
+                let color = if failed { c.skin.red } else { c.skin.green };
+                let wave = ease_out_cubic((age - 0.3) / 0.6);
+                if wave > 0.0 && wave < 1.0 {
+                    c.ring_centered(x, y, ring + 6.0 * wave, 2.0 * (1.0 - wave) + 0.1, alpha(color, 0.7 * (1.0 - wave)));
                 }
+                c.arc(x, y, ring, -PI / 2.0, -PI / 2.0 + TAU * ease_in_out(age / 0.45), 1.8, color);
+                status::badge(c, (x + r * 0.72, y + r * 0.72), state, age - 0.3);
             }
-            (None, Status::Asking) => c.ring_centered(x, y, ring + 0.6 * (t * 5.0).sin(), 2.0, c.skin.yellow),
+            (None, Status::Asking) => c.ring_centered(x, y, ring + 0.5 * (t * 4.4).sin(), 1.8, c.skin.yellow),
             _ => c.ring_centered(x, y, ring, 1.2, alpha(accent, 0.35)),
         }
     }
@@ -255,6 +223,7 @@ impl Island {
             c.circle(x, MID, AVATAR, mix(accent, c.skin.base, 0.62));
             p.draw_avatar(&c.painter, lib, c.pos(x, MID), AVATAR, AVATAR, Color32::WHITE);
         });
-        c.ring_centered(x, MID, AVATAR + 1.4, 2.0, if failed { c.skin.red } else { c.skin.green });
+        c.ring_centered(x, MID, AVATAR + 1.4, 1.8, if failed { c.skin.red } else { c.skin.green });
+        status::badge(c, (x + AVATAR * 0.72, MID + AVATAR * 0.72), State::ended(failed), f32::MAX);
     }
 }

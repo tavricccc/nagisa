@@ -11,14 +11,13 @@ use std::time::Duration;
 #[derive(Clone, Copy, Default)]
 pub struct Layout {
     pub size: (i32, i32),
-    /// 島體範圍：左、上、右、下
-    pub island: (i32, i32, i32, i32),
+    /// 島的兩塊各自的範圍：左、上、右、下
+    pub islands: [(i32, i32, i32, i32); 2],
 }
 
 impl Layout {
     fn hit(&self, (x, y): (i32, i32)) -> bool {
-        let (l, t, r, b) = self.island;
-        (l..r).contains(&x) && (t..b).contains(&y)
+        self.islands.iter().any(|&(l, t, r, b)| (l..r).contains(&x) && (t..b).contains(&y))
     }
 
     /// 多久看一次游標：越遠越不急，但再遠也來得及在碰到島之前發現。
@@ -217,13 +216,14 @@ impl Shell {
 mod tests {
     use super::*;
 
-    const LAYOUT: Layout = Layout { size: (960, 290), island: (400, 0, 560, 34) };
+    const LAYOUT: Layout = Layout { size: (960, 290), islands: [(400, 0, 560, 34), (574, 0, 640, 34)] };
 
     #[test]
     fn only_the_island_takes_the_mouse() {
         assert!(LAYOUT.hit((480, 10)));
         assert!(LAYOUT.hit((400, 0)));
         assert!(!LAYOUT.hit((480, 34)));
+        assert!(LAYOUT.hit((600, 10)) && !LAYOUT.hit((567, 10)), "兩塊之間點得到後面的視窗");
         assert!(!LAYOUT.hit((100, 10)));
     }
 
