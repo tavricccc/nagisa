@@ -3,19 +3,21 @@
 use crate::chara::puppet::{Library, Mood, Puppet, Stand};
 use crate::chara::roster::{self, Figure};
 use crate::mask::Mask;
-use crate::memo::memo;
 use crate::model::*;
 use crate::skin::{Skin, Theme};
 use crate::upstream::anim::{approach, smoothstep, Spring};
 use crate::upstream::fluid::Fluid;
 use crate::upstream::paint::{mix, Card};
-use crate::upstream::{shape, theme};
+use crate::upstream::shape;
+#[cfg(test)]
+use crate::upstream::theme;
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 
 mod body;
 mod panel;
+mod peek;
 mod pill;
 mod player;
 mod relay;
@@ -26,12 +28,13 @@ mod words;
 
 use body::{Body, Side};
 use panel::Spot;
+use peek::{Note, Peek};
 use player::Player;
 use relay::{Act, Chat};
 use stage::{Actor, Exit, Look, Stage};
 use status::{Signal, State};
 use studio::Studio;
-use words::{elapsed, model_name, scrim, type_out};
+use words::{elapsed, model_name, type_out};
 
 /// 視窗畫布（邏輯點）。島永遠在頂端置中，其餘部分透明且滑鼠可穿透。
 pub const CANVAS: Vec2 = Vec2::new(960.0, 366.0);
@@ -131,7 +134,7 @@ pub struct Island {
     squeeze: Spring,
     /// 面板至少多寬：不能比展開前滑鼠碰得到的範圍窄，否則會一開一關閃個不停
     floor: f32,
-    signal: Signal,
+    peeks: [Peek; 2],
     player: Player,
     /// 膠囊上正在演的一幕
     act: Option<Act>,
@@ -156,7 +159,6 @@ pub struct Island {
     /// 0 = 完全收進螢幕上緣
     shown: Spring,
     scroll: Spring,
-    fluid: Fluid,
     cursor: Option<Pos2>,
     /// 滑鼠上次在島上有動作的時間
     stirred: f32,
@@ -193,7 +195,7 @@ impl Default for Island {
             over: (None, 0.0),
             squeeze: Spring::new(1.0, 230.0, 0.9),
             floor: 0.0,
-            signal: Signal::default(),
+            peeks: Default::default(),
             player: Player::default(),
             act: None,
             stack_end: 0.0,
@@ -210,7 +212,6 @@ impl Default for Island {
             only: None,
             shown: Spring::new(0.0, 210.0, 0.8),
             scroll: Spring::new(0.0, 260.0, 1.0),
-            fluid: Fluid::new(),
             cursor: None,
             stirred: f32::NEG_INFINITY,
             clicked: false,
@@ -248,9 +249,25 @@ impl Island {
             self.chime(Tone::Ask);
         }
         self.asked = still;
+        self.compare(&snapshot);
         self.recent.retain(|r| !snapshot.agents.iter().any(|a| a.who.id == r.who.id));
         self.stage.sync(&snapshot.agents, self.t);
         self.snapshot = snapshot;
+    }
+
+    /// 跟上一份比，誰開始工作、要問你、或得到回答繼續做。
+    fn compare(&mut self, new: &Snapshot) {
+        // 剛連上時大家都是「新的」，不必一個一個報
+        let first = !self.snapshot.online;
+        for a in &new.agents {
+            let old = self.snapshot.agents.iter().find(|o| o.who.id == a.who.id).map(|o| o.status.clone());
+            let (state, text) = match a.status {
+                Status::Asking if old != Some(Status::Asking) => (State::Asking, a.question.as_ref().map_or(String::new(), |q| q.text.clone())),
+                Status::Working if !first && matches!(old, None | Some(Status::Asking)) => (State::Busy, String::new()),
+                _ => continue,
+            };
+            self.announce(Note { who: a.who.clone(), state, text });
+        }
     }
 
     pub fn push_event(&mut self, event: Event) {
@@ -259,6 +276,9 @@ impl Island {
                 self.chime(if failed { Tone::Fail } else { Tone::Done });
                 self.stage.invite(&who, self.t);
                 self.stage.bow(&who.id, failed, &text, failed);
+                if who.parent.is_none() {
+                    self.announce(Note { who: who.clone(), state: State::ended(failed), text: text.clone() });
+                }
                 self.recent.retain(|r| r.who.id != who.id);
                 self.recent.push_front(Rested { who, at: self.t, failed, text, open: Spring::new(0.0, 230.0, 0.86) });
                 self.recent.truncate(RECENT_KEEP);
@@ -302,9 +322,18 @@ impl Island {
         self.step_studio(inside);
         self.step_view(inside || self.player.held(), touched);
         // 還沒展開好就點下去：直接播放或暫停，不必等按鈕出來。
-        let early = self.view == View::Pill && touched == Some(Side::Music) || self.view == View::Panel && self.opener == Side::Music && self.blend < 0.6;
-        if self.clicked && early {
+        let early = match self.view {
+            View::Pill => touched,
+            View::Panel if self.blend < 0.6 => Some(self.opener),
+            _ => None,
+        };
+        if self.clicked && early == Some(Side::Music) {
             self.toggle_music();
+        } else if self.clicked && early == Some(Side::Crew) && self.peek(Side::Crew).k() > 0.5 {
+            // 點正在說話的人，直接到她的對話
+            if let Some(who) = self.peek(Side::Crew).note.as_ref().map(|n| n.who.clone()) {
+                self.open(&who);
+            }
         }
         if self.view == View::Panel && inside {
             self.scroll.target -= pointer.scroll;
@@ -316,10 +345,11 @@ impl Island {
         self.stage.sort(self.view == View::Pill && self.blend > 0.5);
         self.step_panel();
         self.step_player();
+        self.step_peeks();
         self.step_pill();
         self.step_bodies();
         let music = self.player.showing(t) || self.view == View::Panel && self.player.ready();
-        if self.view != View::Pill || !self.stage.actors.is_empty() || music {
+        if self.view != View::Pill || !self.stage.actors.is_empty() || music || self.peek(Side::Crew).on() {
             self.busy_at = t;
         }
         // 有剛做完的成果才值得多留幾秒，否則直接收起來。
@@ -333,11 +363,6 @@ impl Island {
         if self.blend > 0.995 {
             self.blend = 1.0;
         }
-        let tint = self.leading_color();
-        let rect = self.rect();
-        self.fluid.set_tint([tint.r() as f32 / 255.0, tint.g() as f32 / 255.0, tint.b() as f32 / 255.0]);
-        self.fluid.set_cursor(self.cursor.map(|p| (p.x - rect.left(), p.y - rect.top())));
-        self.fluid.advance(t as f64, dt);
         std::mem::take(&mut self.actions)
     }
 
@@ -406,7 +431,6 @@ impl Island {
             || ![&self.shown, &self.squeeze].iter().all(|s| s.settled(1.0))
             || self.t - self.skin_at < 0.5
             || self.t - self.stirred < STIR
-            || self.fluid.animating()
             || self.stage.moving(self.t)
             || self.player.moving(self.t)
             // 波浪一直在走，低更新率看得出來
@@ -414,7 +438,7 @@ impl Island {
         match self.view {
             _ if self.concealed() => Pace::Gone,
             _ if turning || self.chatting() => Pace::Full,
-            View::Pill if !self.pill_w.settled(100.0) || self.t - self.signal.at < status::TURN => Pace::Full,
+            View::Pill if !self.pill_w.settled(100.0) || self.peeks.iter().any(|p| !p.open.settled(1.0)) => Pace::Full,
             View::Pill if self.stage.actors.is_empty() => Pace::Doze,
             View::Pill => Pace::Work,
             _ => Pace::Calm,
@@ -425,20 +449,6 @@ impl Island {
         self.shown.target == 0.0 && self.shown.settled(1.0)
     }
 
-    fn leading_color(&mut self) -> Color32 {
-        if self.asking() {
-            return theme::YELLOW;
-        }
-        if self.view == View::Panel && self.only == Some(Side::Music) {
-            return self.player.tint();
-        }
-        match self.stage.actors.first().map(|a| a.agent.clone()) {
-            Some(a) => self.stage.look(&a.who).accent,
-            None if self.player.showing(self.t) => self.player.tint(),
-            None => Color32::from_rgb(110, 116, 140),
-        }
-    }
-
     /// 全螢幕時也值得露面的人：在等你回答，或自己的工作剛做完、剛失敗。
     fn urgent(&self, a: &Actor) -> bool {
         let ended = a.exit.is_some_and(|e| e.failed.is_some() && self.t - e.at < URGENT_STAY);
@@ -447,11 +457,7 @@ impl Island {
 
     /// 正為了全螢幕讓開。滑鼠已經把面板打開時不收。
     fn veiled(&self) -> bool {
-        self.covered && self.view == View::Pill && self.studio.is_none() && !self.stage.actors.iter().any(|a| self.urgent(a))
-    }
-
-    fn asking(&self) -> bool {
-        self.snapshot.agents.iter().any(|a| a.status == Status::Asking)
+        self.covered && self.view == View::Pill && self.studio.is_none() && !self.stage.actors.iter().any(|a| self.urgent(a)) && !self.peek(Side::Crew).on()
     }
 
     /// 讓某個場景裡的演員推進動作，再交給 `draw` 畫。
@@ -523,32 +529,12 @@ impl Island {
     fn contour(&self, side: Side) -> (f32, f32, f32, f32) {
         let h = self.body(side).h.pos;
         let open = smoothstep(40.0, 120.0, h);
-        (6.0 + 8.0 * open, 8.0 + 6.0 * open, open, (h * 0.5).min(17.0 + 11.0 * open))
+        (6.0 + 8.0 * open, 8.0 + 6.0 * open, open, (h * 0.5).min(17.0 + 11.0 * smoothstep(36.0, 84.0, h)))
     }
 
     fn paint_glass(&self, ui: &egui::Ui, side: Side, feather: f32) {
-        let rect = self.body_rect(side);
-        let (flare, flare_h, open, radius) = self.contour(side);
-        // 深色底 + 代表色淡彩與游標光暈（岛仔的 Fluid）。有人要問你時，AI 那一塊亮起來。
-        let calls = self.asking() && (side == Side::Crew || open > 0.0);
-        let pulse = if calls { 0.5 + 0.5 * (self.t * 4.0).sin() } else { 0.0 };
-        let glow = self.fluid.tint_color(0.0);
-        let skin = self.skin;
-        let shade = |x: f32, y: f32| {
-            let over = self.fluid.compose(x - rect.left(), y - rect.top(), rect.width(), rect.height(), open);
-            let v = ((y - rect.top()) / rect.height()).clamp(0.0, 1.0);
-            let base = mix(skin.base, skin.raised, v * open);
-            // 淺色主題不疊深色玻璃，否則整片發灰。
-            let tinted = if skin.light() { base } else { mix(base, Color32::from_rgb(over.r(), over.g(), over.b()), 0.30 * open) };
-            mix(tinted, glow, v * v * (0.10 * open + 0.16 * pulse))
-        };
-        // 只有展開的深色島有左右不同的光。
-        let across = open > 0.0 && !skin.light();
-        let place = [rect.left(), rect.top(), rect.right(), rect.bottom(), feather, pulse].map(f32::to_bits);
-        let light = self.fluid.state().map(f32::to_bits);
-        let key = ("glass", place, light, skin.base, skin.raised);
-        let mesh = memo(ui.ctx(), key, || std::sync::Arc::new(shape::shade_mesh(rect, shape::sections(rect, flare, flare_h, radius), feather, across, &shade)));
-        ui.painter().add(egui::Shape::Mesh(mesh));
+        let (flare, flare_h, _, radius) = self.contour(side);
+        shape::fill(ui.painter(), self.body_rect(side), flare, flare_h, radius, self.skin.base, feather);
     }
 
     fn paint_neck(&self, painter: &egui::Painter, feather: f32) {
@@ -592,7 +578,9 @@ impl Island {
         let rect = self.body_rect(side);
         // 跟著膠囊一起變寬，頭像才不會先跳一格。
         let wide = if side == Side::Music { self.player.wide.pos } else { self.pill_w.pos };
-        let mut card = Card::new(ui, Pos2::new(rect.center().x - wide / 2.0, rect.top()), clip, self.skin).faded(opacity);
+        // 精簡版的內容靠左排，不跟著置中
+        let slack = (rect.width() - wide) / 2.0 * (1.0 - self.peek(side).k());
+        let mut card = Card::new(ui, Pos2::new(rect.left() + slack, rect.top()), clip, self.skin).faded(opacity);
         card.live = false;
         if side == Side::Music { self.paint_chip(&card) } else { self.paint_pill(&card) }
     }

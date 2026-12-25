@@ -46,6 +46,8 @@ pub(super) struct Actor {
     pub exit: Option<Exit>,
     /// 上次有要緊變化的時間：開始工作、要問你、做完或失敗
     pub turned: f32,
+    /// 頭像角落的徽章
+    pub signal: Signal,
     /// 排隊的位置，越小越前面
     pub place: Place,
 }
@@ -81,7 +83,21 @@ impl Actor {
             ticked: f32::NEG_INFINITY,
             exit: None,
             turned: t,
+            signal: Signal::still(State::Quiet),
             place: Place { rank: 2, turned: t },
+        }
+    }
+
+    fn state(&self) -> State {
+        match self.exit {
+            Some(Exit { failed: Some(failed), .. }) => State::ended(failed),
+            // 話還沒說完的客人、安靜離開的人，維持原樣
+            Some(_) => self.signal.now,
+            None => match self.agent.status {
+                Status::Asking => State::Asking,
+                Status::Waiting => State::Quiet,
+                _ => State::Busy,
+            },
         }
     }
 
@@ -272,6 +288,7 @@ impl Stage {
                 Some(e) => e.held || e.failed.is_some() && t - e.at < LINGER || speaking.contains(&a.agent.who.id),
             };
             a.presence.target = f32::from(stay);
+            a.signal.set(a.state(), t);
             if !a.readable() {
                 a.open.target = 0.0;
             }
@@ -285,7 +302,7 @@ impl Stage {
     /// 還有動畫沒跑完，需要每一幀都畫。
     pub fn moving(&self, t: f32) -> bool {
         self.actors.iter().any(|a| {
-            a.exit.is_some_and(|e| t - e.at < LINGER) || t - a.changed.max(a.turned) < 0.8 || t - a.ticked < 1.0 || [&a.presence, &a.open, &a.focus, &a.seat].iter().any(|s| !s.settled(1.0)) || !a.slot.settled(20.0)
+            a.exit.is_some_and(|e| t - e.at < LINGER) || t - a.changed < 0.8 || t - a.signal.at < status::TURN || t - a.ticked < 1.0 || [&a.presence, &a.open, &a.focus, &a.seat].iter().any(|s| !s.settled(1.0)) || !a.slot.settled(20.0)
         })
     }
 

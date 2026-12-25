@@ -306,11 +306,11 @@ impl Machine {
             project,
             status: if asking { Status::Asking } else { Status::Working },
             mood: if asking { Mood::Ask } else { mood },
-            doing: if asking { "等你回覆".into() } else { doing },
+            doing: if asking { ASKING.into() } else { doing },
             since: detail.since,
             todos: detail.todos,
             words,
-            question: asking.then(|| detail.question.unwrap_or(Question { text: "有問題想問你".into(), options: vec![] })),
+            question: asking.then(|| detail.question.unwrap_or(Question { text: "需要你回應".into(), options: vec![] })),
         }))
     }
 

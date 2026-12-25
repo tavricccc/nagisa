@@ -1,5 +1,4 @@
 //! Nagisa。
-pub mod ambience;
 pub mod app;
 pub mod chara;
 pub mod demo;

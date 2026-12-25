@@ -38,6 +38,10 @@ fn run(island: &mut Island, clock: &mut f32, seconds: f32, at: Option<Pos2>) -> 
 
 const TOP: Option<Pos2> = Some(Pos2::new(CANVAS.x / 2.0, 8.0));
 
+fn shown(i: &Island, id: &str) -> State {
+    i.stage.find(id).unwrap().signal.now
+}
+
 fn done(id: &str, failed: bool) -> Event {
     Event::Finished { who: who(id, "gpt", None), text: "好".into(), failed }
 }
@@ -52,7 +56,7 @@ fn sides(left: &[&str], right: &[&str]) -> Option<(Vec<String>, Vec<String>)> {
 }
 
 #[test]
-fn nothing_opens_by_itself() {
+fn only_a_small_note_opens_by_itself() {
     let (mut i, mut t) = (Island::default(), 0.0);
     i.set_snapshot(state(vec![agent("a", None), agent("b", None)]));
     run(&mut i, &mut t, 1.0, None);
@@ -63,8 +67,10 @@ fn nothing_opens_by_itself() {
     for _ in 0..600 {
         run(&mut i, &mut t, 1.0 / 60.0, None);
         assert_eq!(i.view(), View::Pill);
-        assert!(i.rect().height() < 40.0);
+        assert!(i.rect().height() < peek::TALL * 1.1 && i.rect().width() < 330.0);
     }
+    run(&mut i, &mut t, 10.0, None);
+    assert!(i.rect().height() < 37.0, "說完就收回去");
 }
 
 #[test]
@@ -84,17 +90,17 @@ fn a_question_comes_first_and_stays_until_answered() {
     let (mut i, mut t) = (Island::default(), 0.0);
     i.set_snapshot(state(vec![agent("a", None), agent("b", None)]));
     run(&mut i, &mut t, 1.0, None);
-    assert_eq!(i.status().word(), BUSY);
+    assert_eq!(shown(&i, "a"), State::Busy);
     let front = |i: &Island| i.stage.actors.iter().min_by(|a, b| a.slot.pos.total_cmp(&b.slot.pos)).unwrap().agent.who.id.clone();
     assert_eq!(front(&i), "a");
     i.set_snapshot(state(vec![agent("a", None), agent("b", Some("要哪個？"))]));
     // 有人在等回覆時，傳話不搶畫面
     i.push_event(talk());
     run(&mut i, &mut t, 60.0, None);
-    assert_eq!((front(&i).as_str(), i.status().word(), i.act.is_none()), ("b", "想問你", true));
+    assert_eq!((front(&i).as_str(), shown(&i, "b"), i.act.is_none()), ("b", State::Asking, true));
     i.set_snapshot(state(vec![agent("a", None), agent("b", None)]));
     run(&mut i, &mut t, 1.0, None);
-    assert_eq!((front(&i).as_str(), i.status().word()), ("b", BUSY), "剛有變化的留在最前面");
+    assert_eq!((front(&i).as_str(), shown(&i, "b")), ("b", State::Busy), "剛有變化的留在最前面");
 }
 
 #[test]
@@ -382,9 +388,8 @@ fn a_result_does_not_stay_for_the_whole_song() {
     i.set_snapshot(state(vec![]));
     i.push_event(done("a", false));
     run(&mut i, &mut t, 5.0, None);
-    assert_eq!(i.status().word(), "完成了");
+    assert!(i.split());
     run(&mut i, &mut t, 10.0, None);
-    assert_eq!(i.status().word(), "");
     assert!(!i.concealed() && !i.body(Side::Crew).out, "只剩音樂");
 }
 
@@ -449,17 +454,17 @@ fn fullscreen_hides_everything_but_what_needs_you() {
     // 有人要問你：只出現她，直到回答
     i.set_snapshot(state(vec![agent("a", Some("要哪個？")), agent("b", None), agent("c", None)]));
     run(&mut i, &mut t, 30.0, None);
-    assert_eq!((i.concealed(), i.status().word(), seated(&i)), (false, "想問你", vec!["a".to_owned()]));
+    assert_eq!((i.concealed(), shown(&i, "a"), seated(&i)), (false, State::Asking, vec!["a".to_owned()]));
     i.set_snapshot(state(vec![agent("a", None), agent("b", None), agent("c", None)]));
     run(&mut i, &mut t, 2.0, None);
     assert!(i.concealed());
     // 做完、失敗各露面幾秒
-    for (id, failed, word) in [("b", false, "完成了"), ("c", true, "沒有做成")] {
+    for (id, failed, word) in [("b", false, State::Done), ("c", true, State::Failed)] {
         let left = i.snapshot.agents.iter().filter(|a| a.who.id != id).cloned().collect();
         i.set_snapshot(state(left));
         i.push_event(done(id, failed));
         run(&mut i, &mut t, 1.5, None);
-        assert_eq!((i.concealed(), i.status().word(), seated(&i)), (false, word, vec![id.to_owned()]));
+        assert_eq!((i.concealed(), shown(&i, id), seated(&i)), (false, word, vec![id.to_owned()]));
         run(&mut i, &mut t, 8.0, None);
         assert!(i.concealed());
     }
@@ -558,4 +563,67 @@ fn whoever_just_changed_comes_first_with_their_team() {
     assert_eq!(order(&i), ["c", "c1", "a", "b"]);
     run(&mut i, &mut t, 1.0, None);
     assert_eq!(order(&i), ["b", "c", "c1", "a"]);
+}
+
+#[test]
+fn changes_are_told_one_at_a_time_and_the_big_ones_win() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    let told = |i: &Island| Some(i.peek(Side::Crew)).filter(|p| p.on()).and_then(|p| p.note.as_ref()).map(|n| (n.who.id.clone(), n.state));
+    let is = |id: &str, state| Some((id.to_owned(), state));
+    i.set_snapshot(state(vec![agent("a", None)]));
+    run(&mut i, &mut t, 0.5, None);
+    assert_eq!(told(&i), None, "剛連上時不報");
+    i.set_snapshot(state(vec![agent("a", None), agent("b", None), helper("a1", "a")]));
+    run(&mut i, &mut t, 0.5, None);
+    assert_eq!(told(&i), is("b", State::Busy), "隊友開工不報");
+    // 要緊的立刻接手，後面的排隊
+    i.set_snapshot(state(vec![agent("a", Some("要哪個？")), agent("b", None)]));
+    i.push_event(done("c", false));
+    run(&mut i, &mut t, 0.5, None);
+    assert_eq!(told(&i), is("a", State::Asking));
+    // 同一個人又變了，直接換成最新的
+    i.set_snapshot(state(vec![agent("a", None), agent("b", None)]));
+    run(&mut i, &mut t, 0.5, None);
+    assert_eq!(told(&i), is("a", State::Busy));
+    run(&mut i, &mut t, 2.5, None);
+    assert_eq!(told(&i), is("c", State::Done));
+    run(&mut i, &mut t, 6.0, None);
+    assert_eq!(told(&i), None);
+    // 展開面板就不必再說
+    run(&mut i, &mut t, 1.0, TOP);
+    i.push_event(done("b", true));
+    run(&mut i, &mut t, 0.5, TOP);
+    assert_eq!(told(&i), None);
+}
+
+#[test]
+fn a_new_song_shows_itself_briefly() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_track(song("一", true));
+    run(&mut i, &mut t, 1.0, None);
+    assert_eq!(i.rect().height().round(), peek::TALL);
+    run(&mut i, &mut t, 5.0, None);
+    assert_eq!(i.rect().height().round(), 36.0);
+    // 同一首的進度更新、暫停再播都不算
+    i.set_track(song("一", false));
+    run(&mut i, &mut t, 1.0, None);
+    i.set_track(song("一", true));
+    run(&mut i, &mut t, 1.0, None);
+    assert!(!i.peek(Side::Music).on());
+    // 換歌時先停一下的播放器，播了才說
+    i.set_track(song("二", false));
+    run(&mut i, &mut t, 0.5, None);
+    assert!(!i.peek(Side::Music).on());
+    i.set_track(song("二", true));
+    run(&mut i, &mut t, 0.5, None);
+    assert!(i.peek(Side::Music).on());
+}
+
+#[test]
+fn clicking_a_note_opens_that_conversation() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_snapshot(state(vec![agent("a", None), agent("b", Some("要哪個？"))]));
+    run(&mut i, &mut t, 1.0, None);
+    let sent = i.step(t, 0.016, Pointer { at: TOP, clicked: true, ..Default::default() });
+    assert_eq!(sent, vec![Action::Open(who("b", "gpt", None))]);
 }

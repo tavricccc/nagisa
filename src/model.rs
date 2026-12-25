@@ -53,7 +53,8 @@ pub struct Todo {
 }
 
 /// 沒有更具體的可說時，畫面上寫的字。
-pub const BUSY: &str = "處理中";
+pub const BUSY: &str = "正在處理";
+pub const ASKING: &str = "待回應";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Agent {
@@ -61,7 +62,7 @@ pub struct Agent {
     pub project: String,
     pub status: Status,
     pub mood: Mood,
-    /// 正在讀寫哪個檔案；其他動作一律是「處理中」
+    /// 正在讀寫哪個檔案；其他動作一律是「正在處理」
     pub doing: String,
     /// 開工時間（Unix 毫秒）
     pub since: i64,

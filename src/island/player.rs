@@ -17,9 +17,8 @@ const INSET: f32 = 7.0;
 const TITLE_GAP: f32 = 8.0;
 const TITLE_END: f32 = 13.0;
 const TITLE: f32 = 12.0;
-/// 歌名最寬多少；放不下的尾端淡出
+/// 歌名最寬多少
 const TITLE_MAX: f32 = 104.0;
-const TITLE_FADE: f32 = 22.0;
 /// 暫停之後在膠囊上再留幾秒，方便馬上按回來
 const LINGER: f32 = 5.0;
 /// 換歌、換封面的淡入時間
@@ -75,6 +74,8 @@ pub(super) struct Player {
     art_at: f32,
     /// 換歌的時間與上一首的歌名、歌手
     changed: f32,
+    /// 換了歌，還沒說
+    fresh: bool,
     before: (String, String),
     /// 上次還在播的時間
     heard: f32,
@@ -102,6 +103,7 @@ impl Default for Player {
             old_art: Art::default(),
             art_at: f32::NEG_INFINITY,
             changed: f32::NEG_INFINITY,
+            fresh: false,
             before: Default::default(),
             heard: f32::NEG_INFINITY,
             live: Spring::new(0.0, 160.0, 0.9),
@@ -133,10 +135,6 @@ impl Player {
         self.grip.is_some()
     }
 
-    pub fn tint(&self) -> Color32 {
-        self.art.tint
-    }
-
     /// 那之後還放過音樂。
     pub fn heard_since(&self, t: f32) -> bool {
         self.heard > t
@@ -166,7 +164,7 @@ impl Island {
         let old = p.track.replace(track.clone());
         if !old.as_ref().is_some_and(|o| o.same_song(&track)) {
             p.before = old.as_ref().map(|o| (o.title.clone(), o.artist.clone())).unwrap_or_default();
-            (p.changed, p.grip) = (self.t, None);
+            (p.changed, p.grip, p.fresh) = (self.t, None, true);
             p.title_w = guess(&track.title).min(TITLE_MAX);
         }
         if old.is_none_or(|o| o.cover != track.cover || track.cover.is_none() && !o.same_song(&track)) {
@@ -182,6 +180,8 @@ impl Island {
         if playing {
             p.heard = self.t;
         }
+        // 有些播放器換歌時會先停一下，真的播了才說。
+        let news = playing && std::mem::take(&mut p.fresh);
         p.live.target = f32::from(playing);
         if !p.here && self.only == Some(Side::Music) {
             // 音樂沒了，這一塊改看 AI。
@@ -192,6 +192,10 @@ impl Island {
         for s in [&mut p.live, &mut p.wide, &mut p.room] {
             s.step(self.dt);
         }
+        if news {
+            self.announce_song();
+        }
+        let p = &mut self.player;
         // 波高與速度一起降，停下來時不會突然定格。
         p.phase = (p.phase + self.dt * SPEED * p.live.pos.clamp(0.0, 1.0)).fract();
         if !self.down {
@@ -225,21 +229,23 @@ impl Island {
 
     pub(super) fn paint_chip(&mut self, c: &Card) {
         let Some(track) = self.player.track.clone() else { return };
+        let k = self.peek(Side::Music).k();
         // 暫停時整塊退後
         let c = &c.faded(0.5 + 0.5 * self.player.live.pos.clamp(0.0, 1.0));
-        self.paint_cover(c, INSET, pill::MID - THUMB / 2.0, THUMB, THUMB_R);
+        let side = lerp(THUMB, peek::PICTURE, k);
+        self.paint_cover(c, lerp(INSET, peek::PAD, k), lerp(pill::MID, peek::TALL / 2.0, k) - side / 2.0, side, lerp(THUMB_R, 11.0, k));
+        if k > 0.01 {
+            self.peeks[Side::Music as usize].paint_lines(c, &track.title, ("", c.skin.gray), &track.artist, self.t);
+        }
         let left = INSET + THUMB + TITLE_GAP;
-        self.player.title_w = if track.title.is_empty() { 0.0 } else { c.text_w(&track.title, TITLE, W::Semibold).min(TITLE_MAX) };
+        let fit = |title: &str| c.fit(title, TITLE, W::Semibold, TITLE_MAX);
+        self.player.title_w = if track.title.is_empty() { 0.0 } else { c.text_w(&fit(&track.title), TITLE, W::Semibold) };
         // 換歌：舊的往上淡出，新的從下面進來
-        let k = ease_in_out((self.t - self.player.changed) / FADE);
-        let line = c.clipped(left, 0.0, TITLE_MAX, pill::PILL_H);
-        for (title, show, dy) in [(&self.player.before.0, 1.0 - 1.6 * k, -9.0 * k), (&track.title, 1.6 * k - 0.6, 9.0 * (1.0 - k))] {
+        let turn = ease_in_out((self.t - self.player.changed) / FADE);
+        for (title, show, dy) in [(&self.player.before.0, 1.0 - 1.6 * turn, -9.0 * turn), (&track.title, 1.6 * turn - 0.6, 9.0 * (1.0 - turn))] {
+            let show = show * (1.0 - 2.5 * k);
             if show > 0.0 && !title.is_empty() {
-                line.faded(show).centered_text(left, pill::MID + dy, title, TITLE, W::Semibold, c.skin.text, H::Left);
-                if c.text_w(title, TITLE, W::Semibold) > TITLE_MAX {
-                    let base = c.skin.base;
-                    line.hgrad(left + TITLE_MAX - TITLE_FADE, 6.0, TITLE_FADE + 1.0, pill::PILL_H - 12.0, 0.0, alpha(base, 0.0), base);
-                }
+                c.faded(show).centered_text(left, pill::MID + dy, &fit(title), TITLE, W::Semibold, c.skin.text, H::Left);
             }
         }
     }

@@ -1,14 +1,12 @@
 //! 展開的面板：每人一張卡。滑鼠停在誰身上，誰的卡就攤開，看得到她說了什麼、待辦與跟誰說過話；有問題要問你的那張一直攤開。
 //! 面板開著時，代理之間給的東西直接在卡片之間飛。
 use super::*;
-use crate::ambience;
-use crate::emote;
 use crate::skin::legible;
 use crate::upstream::anim::{ease_in_out, ease_out_back, ease_out_cubic, lerp};
 use crate::upstream::paint::{alpha, check, H};
 use crate::upstream::theme::W;
 use relay::{CHAT_END, LAND};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
 const CARD_W: f32 = 138.0;
 const CARD_H: f32 = 200.0;
@@ -27,6 +25,8 @@ const BREAK: f32 = 5.0;
 const PAD: f32 = 14.0;
 /// 頭可以探出卡面上緣的高度
 const PEEK: f32 = 14.0;
+/// 立繪底下放字的高度
+const FOOT: f32 = 68.0;
 /// 卡片與底下播放器的距離
 const PLAYER_GAP: f32 = 14.0;
 const PANEL_MIN: f32 = 230.0;
@@ -58,7 +58,7 @@ struct Tile {
     focus: f32,
     ticked: f32,
     exit: Option<Exit>,
-    asking: bool,
+    signal: Signal,
     helper: bool,
     here: f32,
     open: f32,
@@ -116,8 +116,8 @@ impl Island {
                 project: a.agent.project.clone(),
                 mood: a.mood(),
                 doing: match a.exit {
-                    Some(Exit { failed: Some(true), .. }) => "沒有做成".into(),
-                    Some(Exit { failed: Some(false), .. }) => "完成了".into(),
+                    Some(Exit { failed: Some(true), .. }) => State::Failed.word().into(),
+                    Some(Exit { failed: Some(false), .. }) => State::Done.word().into(),
                     _ => a.agent.doing.clone(),
                 },
                 before: a.before.clone(),
@@ -129,7 +129,7 @@ impl Island {
                 focus: a.focus.pos,
                 ticked: a.ticked,
                 exit: a.exit,
-                asking: a.asking(),
+                signal: a.signal,
                 helper: a.helper,
                 here: a.here(),
                 open: a.open.pos.clamp(0.0, 1.1),
@@ -156,7 +156,7 @@ impl Island {
                 focus: 0.0,
                 ticked: f32::NEG_INFINITY,
                 exit: None,
-                asking: false,
+                signal: Signal::still(State::ended(failed)),
                 helper: false,
                 here: 1.0,
                 open,
@@ -229,14 +229,16 @@ impl Island {
             })
             .collect();
         let rises: Vec<f32> = (0..tiles.len()).map(rise).collect();
-        self.paint_trays(c, &tiles, &slots, &rises);
+        // 放不下時在邊距就截掉，卡片才不會蓋到島的圓角
+        let row = &if overflow > 1.0 { c.clipped(PAD - TRAY, 0.0, room + TRAY * 2.0, size.y) } else { c.clone() };
+        self.paint_trays(row, &tiles, &slots, &rises);
         for (i, tile) in tiles.iter().enumerate() {
             let card = base(tile.helper) * squeeze;
             let w = card + DETAIL_W * tile.open;
             let (left, slot) = slots[i];
             let mid = left + slot / 2.0;
             let y = floor - CARD_H + (1.0 - rises[i]) * 30.0;
-            let tc = c.faded(rises[i]).scaled(mid, y + CARD_H, 0.82 + 0.18 * tile.here.min(1.04));
+            let tc = row.faded(rises[i]).scaled(mid, y + CARD_H, 0.82 + 0.18 * tile.here.min(1.04));
             let face = self.paint_tile(&tc, tile, mid - w / 2.0, y, w, CARD_H, card);
             self.spots.push(Spot { id: tile.who.id.clone(), rect: c.rect(left, y, slot, CARD_H), face });
             if tile.open > 0.2 && (reveal.is_none() || self.over.0.as_ref() == Some(&tile.who.id)) {
@@ -249,19 +251,6 @@ impl Island {
             if let Some((left, right)) = reveal {
                 let (least, most) = (right - PAD - room, left - PAD);
                 self.scroll.target = self.scroll.target.clamp(least.min(most), most).clamp(0.0, overflow);
-            }
-            let night = c.skin.raised;
-            for (hidden, edge, inner) in [(self.scroll.pos, 0.0, 34.0), (overflow - self.scroll.pos, size.x, size.x - 34.0)] {
-                let k = smoothstep(0.0, 24.0, hidden);
-                let (x0, x1) = (c.pos(edge, 0.0).x, c.pos(inner, 0.0).x);
-                let mut fade = egui::Mesh::default();
-                for y in [c.pos(0.0, 0.0).y, c.pos(0.0, floor + PLAYER_GAP / 2.0).y] {
-                    fade.colored_vertex(Pos2::new(x0, y), alpha(night, 0.95 * k));
-                    fade.colored_vertex(Pos2::new(x1, y), Color32::TRANSPARENT);
-                }
-                fade.add_triangle(0, 1, 2);
-                fade.add_triangle(1, 3, 2);
-                c.painter.add(egui::Shape::mesh(self.frame.apply(&fade)));
             }
         }
         self.paint_player(c, PAD, floor + PLAYER_GAP, size.x - PAD * 2.0);
@@ -278,8 +267,7 @@ impl Island {
             // 只剩主導者時底座跟著隊友一起退場
             let here = group.clone().skip(1).map(|i| tiles[i].here.min(1.0)).fold(0.0, f32::max);
             let top = PAD + PEEK - TRAY;
-            let accent = tiles[first].look.accent;
-            c.faded(rises[first] * here).fill(left, top, right - left, CARD_H - PEEK + TRAY * 2.0, 16.0 + TRAY, mix(c.skin.raised, accent, 0.17 + 0.13 * talk));
+            c.faded(rises[first] * here).fill(left, top, right - left, CARD_H - PEEK + TRAY * 2.0, 16.0 + TRAY, mix(c.skin.base, c.skin.text, 0.07 + 0.05 * talk));
         }
     }
 
@@ -287,81 +275,60 @@ impl Island {
     #[allow(clippy::too_many_arguments)]
     fn paint_tile(&mut self, c: &Card, tile: &Tile, x: f32, y: f32, w: f32, h: f32, card: f32) -> Pos2 {
         let t = self.t;
-        let accent = if tile.asking { theme::YELLOW } else { tile.look.accent };
+        let accent = tile.look.accent;
         let hover = self.hovered(c, x, y, w, h);
-        let lift = c.painter.ctx().animate_bool_with_time(egui::Id::new(("tile", &tile.who.id)), hover, 0.14);
-        let night = c.skin.raised;
-        let top = y + PEEK;
-        let mask = Mask { rect: c.rect(x, y, w, h), radius: 16.0 * c.s };
-        // 卡面：上半留給角色，頭可以探出卡片上緣。
-        c.vgrad(x, top, w, h - PEEK, 16.0, mix(night, accent, 0.40 + 0.10 * lift), mix(night, accent, 0.10));
-        let mid = x + card / 2.0;
+        let lift = 0.05 * c.painter.ctx().animate_bool_with_time(egui::Id::new(("tile", &tile.who.id)), hover, 0.1);
+        let (top, bottom) = (y + PEEK, y + h);
+        let foot = bottom - FOOT;
+        let plain = mix(c.skin.card(accent), c.skin.text, lift);
+        // 上半是她站的地方，下半與右邊放字；頭可以探出卡片上緣。
+        c.fill(x, top, w, h - PEEK, 16.0, plain);
+        let r = |k: f32| (16.0 * c.s * k) as u8;
+        let corners = egui::CornerRadius { nw: r(1.0), ne: r(1.0 - tile.open.min(1.0)), sw: 0, se: 0 };
+        c.painter.rect_filled(c.rect(x, top, card, foot - top), corners, mix(mix(c.skin.raised, accent, 0.30), c.skin.text, lift));
+
         // 帽子、耳朵高的角色臉要放低一點，頭頂才不會被島的上緣切掉。
         let scale = if tile.helper { 0.31 } else { 0.36 };
         let reach = (tile.look.figure.face.y * scale).min(66.0);
-        let local = (mid, y + reach.max(46.0) + 4.0);
-        // 背景跟著滑鼠往反方向挪一點，有前後距離感。
-        let sway = self.cursor.filter(|_| hover).map_or(0.0, |p| ((p.x - c.pos(mid, 0.0).x) / 90.0).clamp(-1.0, 1.0) * -5.0);
-        c.glow(mid + sway, y + 74.0, card * 0.48, alpha(accent, 0.30));
-        let seed = seed(&tile.who.id);
-        let sky = Rect::from_min_size(Pos2::new(x + 3.0, top + 3.0), Vec2::new(card - 6.0, h - PEEK - 60.0));
-        ambience::draw(&c.shifted(sway, 0.0), sky, local, tile.mood, t + (seed % 97) as f32, accent, seed);
-
-        let face = c.pos(local.0, local.1);
-        let cut = Mask { rect: c.rect(x, y, card.min(w), h), radius: 16.0 * c.s };
-        // 攤開時人物右側淡出，頭髮和裙襬才不會壓到旁邊的字。
-        let fade = (tile.open > 0.02).then(|| (c.pos(x + card - 14.0, 0.0).x, c.pos(x + card + 4.0, 0.0).x));
-        let stand = Stand { face, scale: scale * c.s, bake: 0.36, tint: Color32::WHITE, mask: cut, fade };
+        let face = c.pos(x + card / 2.0, y + reach.max(46.0) + 4.0);
+        let stage = Mask { rect: Rect::from_min_max(c.pos(x, y), c.pos(x + card, foot)), radius: 0.0 };
+        let stand = Stand { face, scale: scale * c.s, bake: 0.36, tint: Color32::WHITE, mask: stage, fade: None };
         let mood = match self.partner(&tile.who.id) {
             Some((true, age)) if age < 2.6 => Mood::Talk,
             Some((false, age)) if (LAND..2.6).contains(&age) => Mood::Listen,
             _ => tile.mood,
         };
         self.act(&tile.who, View::Panel, mood, face, |p, lib| p.draw(&c.painter, lib, stand));
+        tile.signal.paint(c, (x + card - 16.0, foot - 16.0), 8.0, plain, t);
 
-        // 文字底：由透明漸暗，疊在立繪下緣。
-        let inner = card - 20.0;
-        let lines = c.wrap(&tile.who.title, 12.0, W::Semibold, inner, 2);
-        let bottom = y + h;
-        let title = bottom - 30.0 - (lines.len() as f32 - 1.0) * 15.0;
-        scrim(c, x, title - 62.0, w, title - 16.0, bottom, alpha(c.skin.card(accent), 0.93), mask);
-        // 換動作時一道光掃過卡面
-        let sweep = ambience::sheen(c, Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, h - PEEK)), (t - tile.changed) / 0.75, alpha(mix(accent, Color32::WHITE, 0.6), 0.20));
-        c.painter.add(egui::Shape::mesh(mask.apply(&sweep)));
-
-        // 頭旁的小符號：換動作時彈一下
-        let pop = ease_out_back((t - tile.changed) / 0.4);
-        let (ex, ey) = (x + card - 20.0, y + 30.0);
-        if tile.exit.is_none_or(|e| e.failed.is_none()) {
-            emote::draw(&c.scaled(ex, ey, 0.4 + 0.6 * pop), ex, ey, tile.mood, t, accent);
+        let inner = card - 24.0;
+        let left = x + 12.0;
+        for (i, line) in c.wrap(&tile.who.title, 12.0, W::Semibold, inner, 2).iter().enumerate() {
+            c.centered_text(left, foot + 16.0 + i as f32 * 16.0, line, 12.0, W::Semibold, c.skin.text, H::Left);
         }
-
-        let soft = c.skin.soft(accent);
-        let model = model_name(&tile.who.model);
-        c.text(x + 10.0, title - 15.0, &c.fit(&model, 10.0, W::Semibold, inner), 10.0, W::Semibold, soft, H::Left);
-        for (i, line) in lines.iter().enumerate() {
-            c.text(x + 10.0, title + i as f32 * 15.0, line, 12.0, W::Semibold, c.skin.text, H::Left);
-        }
-        let line_y = bottom - 13.0;
+        let line_y = bottom - 14.0;
+        let quiet = legible(c.skin.gray, plain);
         // 縮窄時時間先讓位給動作；攤開後仍看得到。
-        let clock = if inner > 92.0 { c.text(x + card - 10.0, line_y, &tile.clock, 10.5, W::Regular, c.skin.dim, H::Right) } else { 0.0 };
+        let clock = if inner > 88.0 && !tile.clock.is_empty() {
+            c.centered_text(x + card - 12.0, line_y, &tile.clock, 11.0, W::Regular, quiet, H::Right);
+            c.text_w(&tile.clock, 11.0, W::Regular) / c.s
+        } else {
+            0.0
+        };
+        let doing = match tile.signal.now {
+            State::Quiet | State::Busy => quiet,
+            state => legible(state.color(&c.skin), plain),
+        };
         let k = ease_in_out((t - tile.changed) / 0.36);
-        for (text, show, dy) in [(&tile.before, 1.0 - 1.6 * k, -8.0 * k), (&tile.doing, 1.6 * k - 0.6, 8.0 * (1.0 - k))] {
+        for (text, color, show, dy) in [(&tile.before, quiet, 1.0 - 1.6 * k, -8.0 * k), (&tile.doing, doing, 1.6 * k - 0.6, 8.0 * (1.0 - k))] {
             if show > 0.0 && !text.is_empty() {
                 let text = c.fit(text, 11.0, W::Regular, inner - clock - 6.0);
-                c.faded(show).text(x + 10.0, line_y + dy, &text, 11.0, W::Regular, soft, H::Left);
+                c.faded(show).centered_text(left, line_y + dy, &text, 11.0, W::Regular, color, H::Left);
             }
         }
         if tile.open > 0.05 {
             let detail = c.clipped(x, y, w, h).faded(smoothstep(0.35, 0.95, tile.open)).shifted((1.0 - tile.open.min(1.0)) * 16.0, 0.0);
-            self.paint_detail(&detail, tile, x + card + 10.0, top, DETAIL_W - 24.0, h - PEEK);
-        }
-        if let Some(Exit { at, failed: Some(failed), .. }) = tile.exit {
-            self.paint_exit(c, (ex, ey), t - at, failed);
-        }
-        if tile.asking {
-            let beat = 0.5 + 0.5 * (t * 4.0).sin();
-            c.stroke(x, top, w, h - PEEK, 16.0, 1.6, alpha(theme::YELLOW, 0.55 + 0.45 * beat));
+            self.paint_detail(&detail, tile, x + card + 14.0, top, DETAIL_W - 28.0, h - PEEK);
         }
         if hover && self.clicked {
             self.open(&tile.who);
@@ -371,18 +338,18 @@ impl Island {
 
     /// 攤開後的右半邊：她問你的事，或她說的話與自己列的待辦，底下是最近跟誰說過話。
     fn paint_detail(&mut self, c: &Card, tile: &Tile, x: f32, y: f32, w: f32, h: f32) {
-        // 哪個專案、在哪台電腦
-        let place = [Some(tile.project.as_str()), tile.who.home.as_ref().map(|h| h.name.as_str())];
+        let model = model_name(&tile.who.model);
+        let place = [Some(tile.project.as_str()), Some(model.as_str()), tile.who.home.as_ref().map(|h| h.name.as_str())];
         let place = place.into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("・");
-        let on = mix(c.skin.raised, tile.look.accent, 0.40);
+        let on = c.skin.card(tile.look.accent);
         let quiet = legible(c.skin.gray, on);
         let done = tile.todos.iter().filter(|t| t.state == Progress::Done).count();
-        let count = if tile.todos.is_empty() { 0.0 } else { c.text(x + w, y + 21.0, &format!("{done}/{}", tile.todos.len()), 11.0, W::Semibold, quiet, H::Right) + 8.0 };
+        let count = if tile.todos.is_empty() || tile.question.is_some() { 0.0 } else { c.text(x + w, y + 21.0, &format!("{done}/{}", tile.todos.len()), 11.0, W::Semibold, quiet, H::Right) + 8.0 };
         c.text(x, y + 21.0, &c.fit(&place, 11.0, W::Regular, w - count), 11.0, W::Regular, quiet, H::Left);
 
         let mut bottom = y + h - 8.0;
         if let Some(question) = &tile.question {
-            self.paint_question(c, question, Rect::from_min_max(Pos2::new(x, y + 30.0), Pos2::new(x + w, bottom)));
+            self.paint_question(c, question, tile.look.accent, Rect::from_min_max(Pos2::new(x, y + 30.0), Pos2::new(x + w, bottom)));
             return;
         }
         let chats: Vec<(Persona, bool, String, f32)> = self
@@ -398,7 +365,7 @@ impl Island {
             .collect();
         for (who, out, text, at) in chats {
             bottom -= ROW;
-            self.paint_note(c, &who, out, &text, at, (x, bottom, w));
+            self.paint_said(c, &who, out, &text, at, (x, bottom, w));
         }
         let area = Rect::from_min_max(Pos2::new(x, y + 30.0), Pos2::new(x + w, bottom));
         if tile.todos.is_empty() {
@@ -411,13 +378,13 @@ impl Island {
     }
 
     /// 說過的一句話：頭像、方向、內容。
-    fn paint_note(&mut self, c: &Card, who: &Persona, out: bool, text: &str, at: f32, (x, y, w): (f32, f32, f32)) {
+    fn paint_said(&mut self, c: &Card, who: &Persona, out: bool, text: &str, at: f32, (x, y, w): (f32, f32, f32)) {
         // 剛說的話從旁邊滑進來
         let k = ease_out_cubic((self.t - at) / 0.4);
         let c = &c.faded(k).shifted((1.0 - k) * if out { 14.0 } else { -14.0 }, 0.0);
         let look = self.stage.look(who);
         let cy = y + ROW / 2.0;
-        c.circle(x + 7.0, cy, 8.0, mix(look.accent, c.skin.base, 0.55));
+        c.circle(x + 7.0, cy, 7.5, mix(look.accent, c.skin.base, 0.55));
         Puppet::new(look.figure, look.variant, look.accent, seed(&who.id)).draw_avatar(&c.painter, &mut self.library, c.pos(x + 7.0, cy), 7.5 * c.s, 13.0, Color32::WHITE);
         // 箭頭指向聽的人
         let dir = if out { -1.0 } else { 1.0 };
@@ -458,7 +425,7 @@ impl Island {
     }
 
     /// 要問你的事。選項只是預覽，點卡片會到 T3 Code 裡作答。
-    fn paint_question(&self, c: &Card, question: &Question, area: Rect) {
+    fn paint_question(&self, c: &Card, question: &Question, accent: Color32, area: Rect) {
         const OPTION: f32 = 21.0;
         let options = question.options.len().min(4);
         let room = area.height() - options as f32 * (OPTION + 3.0) - BREAK;
@@ -470,7 +437,7 @@ impl Island {
         }
         y += BREAK;
         for option in &question.options[..options] {
-            c.fill(area.left(), y, area.width(), OPTION, 7.0, alpha(theme::YELLOW, 0.16));
+            c.fill(area.left(), y, area.width(), OPTION, 8.0, mix(c.skin.card(accent), c.skin.text, 0.08));
             c.centered_text(area.left() + 9.0, y + OPTION / 2.0, &c.fit(option, 11.0, W::Regular, area.width() - 18.0), 11.0, W::Regular, c.skin.text, H::Left);
             y += OPTION + 3.0;
         }
@@ -478,7 +445,7 @@ impl Island {
 
     /// 最近說的話，新的在上面也比較亮。最多 `most` 行，回傳畫到哪個高度。
     fn paint_words(&self, c: &Card, tile: &Tile, area: Rect, most: usize) -> f32 {
-        let on = mix(c.skin.raised, tile.look.accent, 0.3);
+        let on = c.skin.card(tile.look.accent);
         let (mut y, mut left) = (area.top(), most);
         for (i, words) in tile.words.iter().enumerate() {
             let room = (((area.bottom() - y) / LINE).max(0.0) as usize).min(left);
@@ -501,7 +468,7 @@ impl Island {
     #[allow(clippy::too_many_arguments)]
     fn paint_row(&self, c: &Card, x: f32, y: f32, w: f32, text: &str, state: Progress, fresh: f32, accent: Color32) {
         let (ix, cy) = (x + 6.0, y + ROW / 2.0);
-        let on = mix(c.skin.raised, accent, 0.3);
+        let on = c.skin.card(accent);
         let (weight, color) = match state {
             Progress::Done => {
                 let pop = 1.0 + 0.5 * (fresh.clamp(0.0, 1.0) * PI).sin();
@@ -530,28 +497,6 @@ impl Island {
         (tile.look, tile.open, tile.here, tile.helper, tile.exit) = (self.stage.look(&tile.who), 0.0, 1.0, false, None);
         let c = &c.ghost();
         self.paint_tile(c, &tile, 20.0, PAD, CARD_W, CARD_H, CARD_W);
-    }
-
-    /// 下台：成功打勾、失敗打叉，外圈盪開。
-    fn paint_exit(&self, c: &Card, (x, y): (f32, f32), age: f32, failed: bool) {
-        let color = if failed { theme::RED } else { theme::GREEN };
-        let k = ease_out_back(age / 0.45);
-        let wave = ease_out_cubic(age / 0.9);
-        c.ring_centered(x, y, 12.0 + 40.0 * wave, 3.0 * (1.0 - wave) + 0.1, alpha(color, 0.9 * (1.0 - wave)));
-        let c = &c.scaled(x, y, k.max(0.01));
-        c.circle(x, y, 12.0, color);
-        if failed {
-            for s in [-1.0, 1.0] {
-                c.seg((x - 4.0, y - 4.0 * s), (x + 4.0, y + 4.0 * s), 2.6, Color32::WHITE);
-            }
-            return;
-        }
-        check(c, x, y, 12.0, (age - 0.22) / 0.4, 2.6, Color32::WHITE);
-        for i in 0..8 {
-            let a = i as f32 / 8.0 * TAU + 0.3;
-            let d = 15.0 + 24.0 * wave;
-            emote::star(c, x + a.cos() * d, y + a.sin() * d, 6.0 * (1.0 - wave), Color32::from_rgb(255, 226, 140));
-        }
     }
 
     /// 卡片之間正在進行的對話。
@@ -610,7 +555,7 @@ fn sample() -> Tile {
         focus: 0.0,
         ticked: f32::NEG_INFINITY,
         exit: None,
-        asking: false,
+        signal: Signal::still(State::Busy),
         helper: false,
         here: 1.0,
         open: 0.0,

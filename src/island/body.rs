@@ -128,6 +128,7 @@ impl Island {
 
     pub(super) fn step_bodies(&mut self) {
         let sizes = [self.chip_size(), self.pill_size()];
+        let sizes = Side::BOTH.map(|s| if self.peek(s).on() { self.peek(s).size() } else { sizes[s as usize] });
         let size = |s: Side| sizes[s as usize];
         let split = self.split();
         let (front, open) = match self.view {

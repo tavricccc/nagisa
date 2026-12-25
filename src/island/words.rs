@@ -50,12 +50,3 @@ pub(super) fn type_out(c: &Card, x: f32, y: f32, lines: &[String], size: f32, le
         left = left.saturating_sub(line.chars().count());
     }
 }
-
-/// 疊在立繪下緣的漸層文字底：`top` 透明 → `full` 以下全深。
-#[allow(clippy::too_many_arguments)]
-pub(super) fn scrim(c: &Card, x: f32, top: f32, w: f32, full: f32, bottom: f32, color: Color32, mask: Mask) {
-    let at = |y: f32| c.pos(0.0, y).y;
-    let stops = [(at(top), Color32::TRANSPARENT), (at(full), color), (at(bottom), color)];
-    let mesh = crate::mask::gradient(c.pos(x, 0.0).x, c.pos(x + w, 0.0).x, &stops);
-    c.painter.add(egui::Shape::mesh(mask.apply(&mesh)));
-}

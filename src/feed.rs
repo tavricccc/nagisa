@@ -289,7 +289,7 @@ impl Feed {
             let agent = &mut out[index].agent;
             agent.status = Status::Asking;
             agent.mood = Mood::Ask;
-            agent.doing = "等你回覆".into();
+            agent.doing = ASKING.into();
             agent.question = Some(question);
         }
         Ok(())
@@ -646,13 +646,13 @@ pub(crate) fn question(kind: &str, questions: Option<&str>, detail: Option<&str>
     let parsed: Value = questions.and_then(|q| serde_json::from_str(q).ok()).unwrap_or(Value::Null);
     if let Some(first) = parsed.as_array().and_then(|q| q.first()) {
         let more = parsed.as_array().map_or(0, |q| q.len() - 1);
-        let text = first["question"].as_str().or(first["header"].as_str()).unwrap_or("有問題想問你");
+        let text = first["question"].as_str().or(first["header"].as_str()).unwrap_or("需要你回應");
         let options = first["options"].as_array().map(|o| o.iter().filter_map(|o| o["label"].as_str().map(|l| tidy(l, 40))).collect()).unwrap_or_default();
         let tail = if more > 0 { format!("（還有 {more} 題）") } else { String::new() };
         return Question { text: tidy(text, 180) + &tail, options };
     }
     let text = match (kind, detail) {
-        ("user_input", _) => "有問題想問你".into(),
+        ("user_input", _) => "需要你回應".into(),
         (_, Some(d)) => format!("想請你同意：{}", tidy(d, 140)),
         _ => "想請你同意下一步".into(),
     };
