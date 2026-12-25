@@ -1,6 +1,7 @@
 //! 把資料、島、視窗與系統匣接在一起。
 use crate::demo;
 use crate::feed::{self, Update};
+use crate::fonts;
 use crate::island::{Action, Island, Pace, Pointer, Tone, CANVAS};
 use crate::model::{Agent, Snapshot, Track};
 use crate::music::Music;
@@ -12,7 +13,7 @@ use crate::upstream::theme;
 use crate::win::{self, Chime};
 use eframe::egui::{self, Pos2, Vec2};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,10 @@ enum Message {
     Remote(Report),
     Music(Option<Track>),
     Command(Command),
+    /// 電腦裡有的字型
+    Fonts(Vec<String>),
+    /// 這種字型準備好了；用不了就是 `None`
+    Font(String, Option<[fonts::Face; 3]>),
 }
 
 /// 這台與其他電腦的人合在同一座島上。
@@ -48,6 +53,10 @@ struct App {
     access: Access,
     everyone: Everyone,
     inbox: Receiver<Message>,
+    /// 給臨時開的執行緒回報用
+    send: Sender<Message>,
+    /// 剛換字型，下一幀起才生效
+    refont: bool,
     clock: f32,
     last: Instant,
     began: Instant,
@@ -73,7 +82,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 impl App {
     fn new(cc: &eframe::CreationContext) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let ctx = &cc.egui_ctx;
-        theme::load_fonts(ctx);
         let RawWindowHandle::Win32(handle) = cc.window_handle()?.as_raw() else { return Err("只支援 Windows".into()) };
         let shell = Shell::start(handle.hwnd.get(), Layout { size: physical(CANVAS, ctx), ..Default::default() }, ctx.clone());
 
@@ -91,13 +99,16 @@ impl App {
             wake.wake();
         });
         let settings = Settings::load();
+        let faces = settings.font.as_deref().and_then(fonts::faces);
+        fonts::tidy(faces.as_ref());
+        theme::load_fonts(ctx, faces);
         let (music_send, wake) = (send.clone(), shell.clone());
         let music = Music::start(settings.music, move |track| {
             // 介面已關閉時收不到也無妨。
             let _ = music_send.send(Message::Music(track));
             wake.wake();
         });
-        let wake = shell.clone();
+        let (wake, spare) = (shell.clone(), send.clone());
         let tray = Tray::new(&settings, move |command| {
             // 介面已關閉時收不到也無妨。
             let _ = send.send(Message::Command(command));
@@ -108,8 +119,9 @@ impl App {
         let mut island = Island::default();
         island.hide_when_idle = settings.hide_when_idle;
         island.mine = settings.mine;
+        island.font = settings.font.clone();
         island.set_theme(settings.theme);
-        let mut app = Self { island, demo: None, settings, shell, tray, remote, music, access: Access::Off, everyone: Everyone::default(), inbox, clock: 0.0, last: Instant::now(), began: Instant::now(), thrifty: false };
+        let mut app = Self { island, demo: None, settings, shell, tray, remote, music, access: Access::Off, everyone: Everyone::default(), inbox, send: spare, refont: false, clock: 0.0, last: Instant::now(), began: Instant::now(), thrifty: false };
         if std::env::args().any(|a| a == "--demo") {
             app.start_demo();
         }
@@ -139,6 +151,14 @@ impl App {
                         self.tray.sync_remote(access);
                     }
                 },
+                Message::Fonts(names) => self.island.show_fonts(names),
+                // 準備的時候又點了別的，就不用這個了
+                Message::Font(name, _) if self.island.font.as_ref() != Some(&name) => {}
+                Message::Font(name, Some(faces)) => self.set_font(ctx, Some(name), Some(faces)),
+                Message::Font(name, None) => {
+                    self.island.font.clone_from(&self.settings.font);
+                    win::alert(&format!("「{name}」沒辦法用在島上，請換一種字型。"));
+                }
                 Message::Music(track) => self.island.set_track(track),
                 Message::Command(Command::Remote) => {
                     if self.access == Access::On { self.remote.forget() } else { self.remote.connect() }
@@ -175,6 +195,24 @@ impl App {
         }
     }
 
+    /// 比較花時間的事另外開一個執行緒做，島才不會停頓。
+    fn aside(&self, work: impl FnOnce() -> Message + Send + 'static) {
+        let (send, wake) = (self.send.clone(), self.shell.clone());
+        std::thread::spawn(move || {
+            // 介面已關閉時收不到也無妨。
+            let _ = send.send(work());
+            wake.wake();
+        });
+    }
+
+    fn set_font(&mut self, ctx: &egui::Context, name: Option<String>, faces: Option<[fonts::Face; 3]>) {
+        theme::load_fonts(ctx, faces);
+        self.refont = true;
+        self.island.font.clone_from(&name);
+        self.settings.font = name;
+        self.settings.save();
+    }
+
     /// 立繪貼圖兩座島共用，交接時一起帶走。
     fn start_demo(&mut self) {
         self.end_demo();
@@ -190,8 +228,14 @@ impl App {
         }
     }
 
-    fn act(&mut self, action: Action) {
+    fn act(&mut self, ctx: &egui::Context, action: Action) {
         match action {
+            Action::ListFonts => self.aside(|| Message::Fonts(fonts::families())),
+            Action::Font(None) => self.set_font(ctx, None, None),
+            Action::Font(Some(name)) => self.aside(move || {
+                let faces = fonts::faces(&name);
+                Message::Font(name, faces)
+            }),
             Action::Open(who) if self.demo.is_none() => win::open_thread(&who),
             Action::Music(control) if self.demo.is_none() => self.music.control(control),
             Action::Restyle { theme, mine } => {
@@ -215,6 +259,9 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let calls = self.shell.calls();
+        if std::mem::take(&mut self.refont) {
+            theme::forget_layout(ctx);
+        }
         self.receive(ctx);
         let dt = self.last.elapsed().as_secs_f32();
         self.last = Instant::now();
@@ -264,7 +311,7 @@ impl eframe::App for App {
             win::economy(self.thrifty);
         }
         for action in actions {
-            self.act(action);
+            self.act(ctx, action);
         }
     }
 }

@@ -13,18 +13,24 @@ pub struct Settings {
     /// 顯示正在播的音樂
     pub music: bool,
     pub theme: Theme,
+    /// 自選的字型；沒有就用預設的
+    pub font: Option<String>,
     /// 自己調過的主題，換去別的還找得回來
     pub mine: Option<Theme>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { sound: false, hide_when_idle: true, music: true, theme: Theme::default(), mine: None }
+        Self { sound: false, hide_when_idle: true, music: true, theme: Theme::default(), font: None, mine: None }
     }
 }
 
+pub fn folder() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("t3-island"))
+}
+
 fn file() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("t3-island").join("settings.json"))
+    Some(folder()?.join("settings.json"))
 }
 
 impl Settings {
@@ -56,7 +62,7 @@ mod tests {
     #[test]
     fn survives_a_round_trip_and_a_broken_file() {
         let path = std::env::temp_dir().join(format!("t3-island-{}", std::process::id())).join("settings.json");
-        let mine = Settings { sound: true, hide_when_idle: true, music: false, theme: PRESETS[3].1, mine: Some(PRESETS[2].1) };
+        let mine = Settings { sound: true, hide_when_idle: true, music: false, theme: PRESETS[3].1, font: Some("標楷體".into()), mine: Some(PRESETS[2].1) };
         mine.write(&path).unwrap();
         assert_eq!(Settings::read(&path), mine);
         std::fs::write(&path, "{ 壞掉").unwrap();

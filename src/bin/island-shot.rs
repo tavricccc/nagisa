@@ -1,9 +1,10 @@
 //! 開發用：不開視窗，直接把各個場景算成 PNG。
 //!
 //! 用法：island-shot [場景 …]，省略時全部輸出到 out/。
+//! `--font=字型名稱` 換一種字型。
 //! 加上 `--bench` 改成量每一幀花多少時間，不輸出圖。
 use eframe::egui::{self, Color32, Pos2, Rect};
-use nagisa::demo;
+use nagisa::{demo, fonts};
 use nagisa::island::{Island, Pointer, CANVAS};
 use std::time::{Duration, Instant};
 use nagisa::upstream::{raster::Raster, theme};
@@ -29,7 +30,9 @@ fn main() {
 /// 把場景從頭演到尾，每一幀的畫面交給 `each`。
 fn play(scene: &demo::Scene, last: f32, mut each: impl FnMut(f32, &egui::Context, egui::FullOutput, [Duration; 2])) {
     let ctx = egui::Context::default();
-    theme::load_fonts(&ctx);
+    let font = std::env::args().find_map(|a| a.strip_prefix("--font=").map(str::to_owned));
+    theme::load_fonts(&ctx, font.as_deref().map(|f| fonts::faces(f).expect("找得到字型")));
+
     let mut island = Island::default();
     island.library.blocking = true;
     let mut cues = scene.cues.iter().peekable();

@@ -21,7 +21,7 @@ const fn scene(name: &'static str, at: &'static [f32], hover: Option<(f32, f32)>
     Scene { name, at, hover, cues }
 }
 
-pub static SCENES: [Scene; 51] = [
+pub static SCENES: [Scene; 53] = [
     scene("pill", &[1.5], None, &[(0.0, |i| i.set_snapshot(first(3)))]),
     scene("solo", &[1.5], None, &[(0.0, |i| i.set_snapshot(first(1)))]),
     scene("stack", &[2.4], None, &[(0.0, |i| i.set_snapshot(sessions()))]),
@@ -35,6 +35,8 @@ pub static SCENES: [Scene; 51] = [
     scene("panel-words", &[3.0], Some((0.0, 110.0)), &[(0.0, |i| i.set_snapshot(state(sessions().agents.split_off(4))))]),
     scene("panel-tick", &[2.75, 3.1, 4.0], Some((-200.0, 110.0)), &[(0.0, |i| i.set_snapshot(team())), (2.6, |i| i.set_snapshot(ticked(team())))]),
     scene("studio", &[1.5], None, &[(0.0, |i| i.set_snapshot(team())), (0.5, Island::open_studio)]),
+    scene("studio-font", &[1.5], None, &[(0.0, |i| i.set_snapshot(team())), (0.5, |i| { i.font = Some("Noto Sans TC".into()); i.open_studio(); })]),
+    scene("studio-fonts", &[1.5], None, &[(0.0, |i| i.set_snapshot(team())), (0.5, |i| { i.font = Some("Noto Sans TC".into()); i.open_studio(); i.open_fonts(); i.show_fonts(crate::fonts::families()); })]),
     scene("cloud", &[3.0], Some((-200.0, 110.0)), &[(0.0, |i| { i.set_theme(PRESETS[1].1); i.set_snapshot(team()); })]),
     scene("cloud-talk", &[1.2, 1.5], None, &[(0.0, |i| { i.set_theme(PRESETS[1].1); i.set_snapshot(team()); i.push_event(talk(TalkKind::Message)); })]),
     scene("panel-doubles", &[3.0], Some((-300.0, 110.0)), &[(0.0, |i| i.set_snapshot(sessions()))]),

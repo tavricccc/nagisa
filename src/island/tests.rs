@@ -260,7 +260,7 @@ fn talk_between_people_on_the_open_panel_plays_right_there() {
 /// 連同繪製一起跑，按鈕與色盤的判定都在繪製時發生。
 fn play(island: &mut Island, clock: &mut f32, frames: usize, pointer: Pointer) -> Vec<Action> {
     let ctx = egui::Context::default();
-    theme::load_fonts(&ctx);
+    theme::load_fonts(&ctx, None);
     let mut out = vec![];
     for _ in 0..frames {
         *clock += 1.0 / 60.0;
@@ -680,4 +680,33 @@ fn open_cards_never_show_the_player() {
     assert!(!i.split(), "暫停久了，音樂不在旁邊");
     run(&mut i, &mut t, 1.5, TOP);
     assert_eq!((i.view(), i.rect().height().round()), (View::Panel, 228.0));
+}
+
+#[test]
+fn a_font_can_be_picked_and_put_back() {
+    let (mut i, mut t) = (Island::default(), 0.0);
+    i.set_snapshot(state(vec![agent("a", None)]));
+    i.open_studio();
+    play(&mut i, &mut t, 60, Pointer::default());
+    let origin = i.rect().min;
+    let mut press = |i: &mut Island, x: f32, y: f32| {
+        let at = Some(origin + Vec2::new(x, y));
+        play(i, &mut t, 1, Pointer { at, clicked: true, ..Default::default() });
+        play(i, &mut t, 1, Pointer { at, ..Default::default() })
+    };
+    assert_eq!(press(&mut i, 225.0, 202.0), vec![Action::ListFonts]);
+    i.show_fonts((0..60).map(|n| format!("字型 {n}")).collect());
+    assert_eq!(press(&mut i, 420.0, 28.0), vec![Action::Font(Some("字型 0".into()))]);
+    assert!(press(&mut i, 420.0, 28.0).is_empty(), "已經在用的不必再換");
+    // 重新打開會捲到目前用的；捲不出清單的範圍
+    i.font = Some("字型 59".into());
+    i.open_fonts();
+    assert_eq!(i.scroll.pos, 31.0 * 28.0 - 166.0);
+    i.show_fonts(vec!["甲".into()]);
+    assert_eq!(press(&mut i, 200.0, 28.0), vec![Action::Font(None)]);
+    // 按完成先回到主題，再按一次才關
+    press(&mut i, 530.0, 202.0);
+    assert!(i.studio.is_some() && !i.listing());
+    press(&mut i, 530.0, 202.0);
+    assert!(i.studio.is_none());
 }

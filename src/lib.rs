@@ -4,6 +4,7 @@ pub mod chara;
 pub mod demo;
 pub mod emote;
 pub mod feed;
+pub mod fonts;
 pub mod island;
 pub mod mask;
 pub mod memo;

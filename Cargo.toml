@@ -30,6 +30,7 @@ memmap2 = "0.9"
 ureq = { version = "2.12", default-features = false, features = ["native-tls"] } # 只有授權會走 T3 Connect 的 https，用系統內建的 TLS
 native-tls = "0.2"
 sha2 = "0.10"
+ttf-parser = "0.25"
 base64 = "0.22"
 getrandom = "0.4"
 url = "2"
@@ -45,7 +46,10 @@ windows-sys = { version = "0.61", features = [
   "Win32_Security_Cryptography", "Win32_System_Power", "Win32_System_SystemInformation",
 ] }
 
-windows = { version = "0.62", features = ["Foundation_Collections", "Media_Control", "Storage_Streams"] } # 系統的媒體控制只有 WinRT 介面
+windows = { version = "0.62", features = [
+  "Foundation_Collections", "Media_Control", "Storage_Streams", # 系統的媒體控制只有 WinRT 介面
+  "Win32_Graphics_DirectWrite", "Win32_Graphics_Gdi", # 找字型檔
+] }
 windows-future = "0.3"
 
 [build-dependencies]

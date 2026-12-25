@@ -86,6 +86,10 @@ pub enum Action {
     Music(Control),
     /// 主題換了，要存起來
     Restyle { theme: Theme, mine: Option<Theme> },
+    /// 想看有哪些字型，由外殼呼叫 `show_fonts`
+    ListFonts,
+    /// 換字型；`None` 是預設的
+    Font(Option<String>),
 }
 
 /// 越後面越要緊。
@@ -120,6 +124,10 @@ pub struct Island {
     theme: Theme,
     /// 使用者自己調過的主題
     pub mine: Option<Theme>,
+    /// 自選字型的名稱
+    pub font: Option<String>,
+    /// 可以挑的字型
+    fonts: Vec<String>,
     /// 目前畫面上的配色；換主題時從 `skin_from` 漸變過去
     skin: Skin,
     skin_from: Skin,
@@ -184,6 +192,8 @@ impl Default for Island {
             busy_at: 0.0,
             theme: Theme::default(),
             mine: None,
+            font: None,
+            fonts: Vec::new(),
             skin: Skin::default(),
             skin_from: Skin::default(),
             skin_at: f32::NEG_INFINITY,
@@ -342,7 +352,7 @@ impl Island {
                 self.open(&who);
             }
         }
-        if self.view == View::Panel && inside {
+        if inside && (self.view == View::Panel || self.listing()) {
             self.scroll.target -= pointer.scroll;
         }
 
